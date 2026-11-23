@@ -56,8 +56,6 @@
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>
-		<string>UIInterfaceOrientationLandscapeLeft</string>
-		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
 	<key>UISupportedInterfaceOrientations~ipad</key>
 	<array>
@@ -75,6 +73,8 @@
 	<string>Reads the attendance card on the wall to record your check-in and check-out.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Your location is sent with each card tap so the server can confirm you are at the work site.</string>
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>Your location is used only while TapIn360 is open, when you tap the attendance card, so the server can confirm you are at the work site. It is never tracked in the background.</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsLocalNetworking</key>
@@ -82,5 +82,7 @@
 	</dict>
 	<key>NSCameraUsageDescription</key>
 	<string>Takes your photo with the front camera at each card tap so HR can confirm who checked in or out.</string>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 </dict>
 </plist>

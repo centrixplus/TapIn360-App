@@ -16,7 +16,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 1.0.0+1
+version: 1.0.0+4
 
 environment:
   sdk: ^3.12.2
@@ -90,6 +90,10 @@ dependency_overrides:
   archive: 4.6.0
   # camera's web implementation (unused on phones); 0.3.6 is under two weeks old.
   camera_web: 0.3.5+7
+  # iPhone 17 family front camera (sensor mounted in portrait): since 0.11.0+2 the preview,
+  # stream and photo come out 90° sideways, so ML Kit finds no face. 0.11.0+1 is the last
+  # version before that change (flutter/flutter#196204). Remove once a fixed version ships.
+  camera_avfoundation: 0.11.0+1
   # url_launcher's Android implementation: 6.3.35 (2026-11-17) is under two weeks old.
   url_launcher_android: 6.3.33
 

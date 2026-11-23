@@ -227,6 +227,15 @@ void main() {
       expect(find.text('NFC is off. Turn it on to tap the card.'), findsNothing);
     });
 
+    testWidgets('no NFC on iPad / old iPhone: banner, Scan card hidden', (tester) async {
+      await pump(tester, state(ios: true, nfc: NfcAvailability.unsupported));
+      expect(find.text('This phone has no NFC. Use another phone.'), findsOneWidget);
+      expect(find.text('Scan card'), findsNothing);
+      await pump(tester, state(ios: true));
+      expect(find.text('This phone has no NFC. Use another phone.'), findsNothing);
+      expect(find.text('Scan card'), findsOneWidget);
+    });
+
     testWidgets('not logged in: banner with Log in', (tester) async {
       await pump(tester, state(loggedIn: false));
       expect(find.text('You are not logged in.'), findsOneWidget);

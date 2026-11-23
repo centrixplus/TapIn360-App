@@ -36,6 +36,10 @@ class CameraPluginSession implements CameraSession {
       _opening = controller;
       try {
         await controller.initialize();
+        // iOS: CameraPreview does not rotate the preview, and the preview, frame stream and
+        // photo follow the phone's tilt, so a tilted phone gave a sideways camera (and frames
+        // ML Kit could not find a face in). The iPhone app is portrait-only: pin them upright.
+        if (Platform.isIOS) await controller.lockCaptureOrientation(DeviceOrientation.portraitUp);
       } catch (_) {
         if (identical(_opening, controller)) _opening = null;
         await controller.dispose();

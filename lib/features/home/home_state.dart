@@ -76,7 +76,10 @@ class HomeState {
   String get firstName => employeeName.trim().split(RegExp(r'\s+')).first;
 
   bool get locationBlocked => locationAccess != null && locationAccess != LocationAccess.granted;
-  bool get nfcBlocked => !isIos && nfc != null && nfc != NfcAvailability.enabled;
+  /// iOS reports only enabled / unsupported: an iPad or an iPhone without NFC (the app is
+  /// installable there, NFC is not a required device capability) cannot read the card.
+  bool get nfcBlocked =>
+      nfc != null && (isIos ? nfc == NfcAvailability.unsupported : nfc != NfcAvailability.enabled);
 
   /// A blocking banner is up: taps are not processed.
   bool get blocked => !loggedIn || accessSwitchedOff || locationBlocked || nfcBlocked;

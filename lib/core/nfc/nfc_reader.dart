@@ -21,11 +21,29 @@ class NfcReader {
     required void Function(String message) onError,
     String alertMessageIos = 'Hold your iPhone near the card',
     void Function()? onCancelIos,
-  }) {
+  }) async {
+    if (Platform.isIOS) {
+      // nfc_manager 4.2.1 forgets its iOS session only when the app stops it, so after the
+      // sheet was closed, timed out or lost the card, the next start failed with
+      // session_already_exists. Clear a leftover session first (no sheet is open here).
+      try {
+        await NfcManager.instance.stopSession();
+      } catch (_) {
+        // No session to clear.
+      }
+    }
+    var delivered = false;
     return NfcManager.instance.startSession(
       pollingOptions: {NfcPollingOption.iso14443},
       alertMessageIos: alertMessageIos,
+      // iOS: keep polling when the card slips away mid-read ("Tag connection lost") instead
+      // of leaving the sheet waiting; the first card read ends the session (callers stop it).
+      invalidateAfterFirstReadIos: false,
       onDiscovered: (tag) async {
+        if (Platform.isIOS) {
+          if (delivered) return; // polling restarted while the first read was handled
+          delivered = true;
+        }
         try {
           await onTag(tag);
         } catch (e) {

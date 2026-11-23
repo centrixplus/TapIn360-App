@@ -67,7 +67,7 @@ class HomeBanners extends StatelessWidget {
           button: 'banner.turn_on'.tr(),
           onPressed: actions.openNfcSettings,
         ),
-      if (!state.isIos && state.nfc == NfcAvailability.unsupported)
+      if (state.nfc == NfcAvailability.unsupported)
         _Banner(text: 'banner.nfc_unsupported'.tr()),
     ];
     return Column(
