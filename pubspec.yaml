@@ -60,6 +60,8 @@ dependencies:
   image: 4.12.0
   # TapIn360 company QR (`tapin://company/<code>`); 7.5.0 published 2026-11-01.
   mobile_scanner: ^7.5.0
+  # Company QR from a gallery picture (system photo picker, no permission prompt).
+  image_picker: ^1.2.4
   # Settings → Privacy policy / Support / Delete my account open tapin360.co in the browser.
   url_launcher: ^6.3.3
 

@@ -35,7 +35,9 @@
     "title": "Scan the QR code",
     "hint": "Point the camera at the TapIn360 poster from HR.",
     "not_tapin": "This QR code is not a TapIn360 company code.",
-    "camera_denied": "Camera access is needed to scan the QR code. Allow it in Settings."
+    "camera_denied": "Camera access is needed to scan the QR code. Allow it in Settings, or choose the QR picture from your gallery.",
+    "gallery": "Choose from gallery",
+    "no_qr": "No QR code found in this picture."
   },
   "setup": {
     "title": "Custom server",
