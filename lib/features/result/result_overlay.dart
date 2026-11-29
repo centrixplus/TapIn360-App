@@ -210,6 +210,8 @@ const _reasons = {
   'cannot_record',
   'invalid_token',
   'access_switched_off',
+  'card_required',
+  'no_sites',
 };
 
 _Look _lookOf(BuildContext context, TapOutcome outcome) {
@@ -217,7 +219,15 @@ _Look _lookOf(BuildContext context, TapOutcome outcome) {
   String hm(DateTime? t) => DateFormat.Hm(locale).format((t ?? DateTime.now()).toLocal());
   const rejected = (TapInColors.danger, Icons.close_rounded, TapInColors.surfaceRaised);
   switch (outcome) {
-    case TapSent(:final result, :final message, :final site, :final time, :final tappedAt, :final photoTaken):
+    case TapSent(
+      :final result,
+      :final message,
+      :final site,
+      :final time,
+      :final tappedAt,
+      :final photoTaken,
+      :final byButton,
+    ):
       final when = hm(time ?? tappedAt);
       return _Look(
         circle: TapInColors.success,
@@ -232,7 +242,7 @@ _Look _lookOf(BuildContext context, TapOutcome outcome) {
             ? 'result.time_site'.tr(namedArgs: {'time': when, 'site': site})
             : (message.isNotEmpty ? message : when),
         rows: [
-          _Row(_RowKind.ok, 'result.row_in_range'.tr()),
+          _Row(_RowKind.ok, byButton ? 'result.row_location'.tr() : 'result.row_in_range'.tr()),
           if (photoTaken) _Row(_RowKind.ok, 'result.row_photo'.tr()),
         ],
       );
@@ -256,7 +266,7 @@ _Look _lookOf(BuildContext context, TapOutcome outcome) {
         message: 'result.no_gps'.tr(),
         rows: [_Row(_RowKind.bad, 'result.row_no_gps'.tr())],
       );
-    case TapSaved(:final tappedAt, :final photoTaken, :final heldBy):
+    case TapSaved(:final tappedAt, :final photoTaken, :final heldBy, :final byButton):
       return _Look(
         circle: TapInColors.warningTint,
         icon: Icons.schedule_rounded,
@@ -265,7 +275,12 @@ _Look _lookOf(BuildContext context, TapOutcome outcome) {
         titleColor: TapInColors.warning,
         message: 'result.saved_body'.tr(namedArgs: {'time': hm(tappedAt)}),
         rows: [
-          _Row(_RowKind.ok, photoTaken ? 'result.row_recorded_photo'.tr() : 'result.row_recorded'.tr()),
+          _Row(
+            _RowKind.ok,
+            byButton
+                ? (photoTaken ? 'result.row_location_photo'.tr() : 'result.row_location'.tr())
+                : (photoTaken ? 'result.row_recorded_photo'.tr() : 'result.row_recorded'.tr()),
+          ),
           if (heldBy != null && _reasons.contains(heldBy)) _Row(_RowKind.bad, 'result.reason.$heldBy'.tr()),
           _Row(_RowKind.wait, 'result.row_waiting'.tr()),
         ],

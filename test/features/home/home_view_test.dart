@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/intl.dart' show DateFormat;
 import 'package:nfc_attendance/core/api/api_models.dart';
+import 'package:nfc_attendance/core/location/gps_fix.dart';
 import 'package:nfc_attendance/core/location/location_gateway.dart';
 import 'package:nfc_attendance/core/tap/tap_outcome.dart';
 import 'package:nfc_attendance/features/home/home_actions.dart';
@@ -10,6 +11,7 @@ import 'package:nfc_attendance/features/home/home_view.dart';
 import 'package:nfc_manager/nfc_manager.dart';
 
 import '../../helpers/localized.dart';
+import '../../helpers/site_fixtures.dart';
 
 class RecordingActions implements HomeActions {
   final calls = <String>[];
@@ -20,6 +22,8 @@ class RecordingActions implements HomeActions {
   void selectAction(PunchAction action) => calls.add('select:${action.wire}');
   @override
   void cancelAction() => calls.add('cancel');
+  @override
+  void checkIn(PunchAction? action) => calls.add('checkIn:${action?.wire ?? 'auto'}');
   @override
   void openHistory() => calls.add('history');
   @override
@@ -60,6 +64,9 @@ HomeState state({
   DateTime? lastTapAt,
   String? lastTapSite,
   bool switchedOff = false,
+  CheckinMethod method = CheckinMethod.card,
+  List<Site> sites = const [],
+  GpsFix? fix,
 }) {
   return HomeState(
     employeeName: 'Ahmed Ali',
@@ -81,6 +88,9 @@ HomeState state({
     lastTapAt: lastTapAt,
     lastTapSite: lastTapSite,
     accessSwitchedOff: switchedOff,
+    checkinMethod: method,
+    sites: sites,
+    gpsFix: fix,
   );
 }
 
@@ -88,11 +98,8 @@ void main() {
   late RecordingActions actions;
   setUp(() => actions = RecordingActions());
 
-  Future<void> pump(WidgetTester tester, HomeState s, {Locale locale = const Locale('en')}) => pumpLocalized(
-    tester,
-    HomeView(state: s, actions: actions),
-    locale: locale,
-  );
+  Future<void> pump(WidgetTester tester, HomeState s, {Locale locale = const Locale('en'), bool settle = true}) =>
+      pumpLocalized(tester, HomeView(state: s, actions: actions), locale: locale, settle: settle);
 
   group('tap screen (AppHome)', () {
     testWidgets('auto mode on Android: greeting, company, status, motif, hold prompt, GPS pill', (
@@ -331,10 +338,282 @@ void main() {
       await tester.pump(const Duration(seconds: 5));
     });
 
+    testWidgets('button check-in sent: "Location recorded", not "Within range of the card"', (tester) async {
+      await pump(
+        tester,
+        state(
+          result: TapSent(result: 'check_in', message: 'x', site: 'Outside sites', time: at, byButton: true),
+        ),
+      );
+      expect(find.text('${hm(at)} · Outside sites'), findsOneWidget);
+      expect(find.text('Location recorded'), findsOneWidget);
+      expect(find.text('Within range of the card'), findsNothing);
+      await tester.pump(const Duration(seconds: 5));
+    });
+
+    testWidgets('button check-in saved offline: "Location and photo recorded"', (tester) async {
+      await pump(tester, state(result: TapSaved(tappedAt: at, photoTaken: true, byButton: true)));
+      expect(find.text('Location and photo recorded'), findsOneWidget);
+      expect(find.text('Card, location and photo recorded'), findsNothing);
+      await pump(tester, state(result: TapSaved(tappedAt: at, byButton: true)));
+      expect(find.text('Location recorded'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 5));
+    });
+
+    testWidgets('card_required and no_sites: reason rows', (tester) async {
+      await pump(
+        tester,
+        state(
+          result: const TapRejected(
+            code: 'card_required',
+            message: 'Your check-in method is the NFC card. Tap the card or ask HR.',
+          ),
+        ),
+      );
+      expect(find.text('NFC card required'), findsOneWidget);
+      await pump(
+        tester,
+        state(
+          result: const TapRejected(code: 'no_sites', message: 'Your company has no sites set up yet. Ask HR.'),
+        ),
+      );
+      expect(find.text('No sites set up'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 5));
+    });
+
     testWidgets('no GPS: nothing recorded', (tester) async {
       await pump(tester, state(result: const TapNoGps()));
       expect(find.text('No GPS signal. Move near a window and tap again.'), findsOneWidget);
       await tester.pump(const Duration(seconds: 5));
+    });
+  });
+
+  group('check-in methods', () {
+    testWidgets('card method: unchanged (no site line, no Check in button)', (tester) async {
+      await pump(tester, state());
+      expect(find.byKey(const Key('home.site_status')), findsNothing);
+      expect(find.byKey(const Key('home.check_button')), findsNothing);
+    });
+
+    testWidgets('Card or GPS at a site: "At Centrix Office", Check out (checked in) enabled', (tester) async {
+      await pump(tester, state(method: CheckinMethod.cardOrGps, sites: const [office], fix: north(20)));
+      expect(find.text('At Centrix Office'), findsOneWidget);
+      expect(find.text('Record your attendance'), findsOneWidget);
+      expect(find.text('Press the button below.'), findsOneWidget);
+      final button = find.byKey(const Key('home.check_button'));
+      expect(find.descendant(of: button, matching: find.text('Check out')), findsOneWidget);
+      await tester.tap(button);
+      expect(actions.calls, ['checkIn:auto']);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('checked out: the button says Check in', (tester) async {
+      await pump(
+        tester,
+        state(
+          method: CheckinMethod.cardOrGps,
+          sites: const [office],
+          fix: north(20),
+          status: StatusKind.checkedOut,
+        ),
+      );
+      final button = find.byKey(const Key('home.check_button'));
+      expect(find.descendant(of: button, matching: find.text('Check in')), findsOneWidget);
+    });
+
+    testWidgets('Card or GPS outside: "1.1 km outside Centrix Office", button disabled', (tester) async {
+      await pump(
+        tester,
+        state(
+          method: CheckinMethod.cardOrGps,
+          sites: const [office],
+          fix: north(1234),
+          status: StatusKind.checkedOut,
+        ),
+      );
+      expect(find.text('1.1 km outside Centrix Office'), findsOneWidget); // 1,234 m − 100 m radius
+      expect(tester.widget<FilledButton>(find.byKey(const Key('home.check_button'))).onPressed, isNull);
+    });
+
+    testWidgets('Anywhere outside: "Outside sites · 250 m outside Centrix Office", button enabled', (tester) async {
+      await pump(
+        tester,
+        state(
+          method: CheckinMethod.anywhere,
+          sites: const [office],
+          fix: north(350),
+          status: StatusKind.checkedOut,
+        ),
+      );
+      expect(find.text('Outside sites · 250 m outside Centrix Office'), findsOneWidget); // 350 m − 100 m
+      expect(tester.widget<FilledButton>(find.byKey(const Key('home.check_button'))).onPressed, isNotNull);
+    });
+
+    testWidgets('Anywhere, company without sites: "Outside sites"', (tester) async {
+      await pump(tester, state(method: CheckinMethod.anywhere, fix: north(0)));
+      expect(find.text('Outside sites'), findsOneWidget);
+    });
+
+    testWidgets('Card or GPS, company without sites: says so, button disabled', (tester) async {
+      await pump(tester, state(method: CheckinMethod.cardOrGps, fix: north(0)));
+      expect(find.text('Your company has no sites yet. Ask HR.'), findsOneWidget);
+      expect(find.text('Outside sites'), findsNothing);
+      expect(tester.widget<FilledButton>(find.byKey(const Key('home.check_button'))).onPressed, isNull);
+    });
+
+    testWidgets('Card or GPS, company without sites, Arabic (also before the first GPS fix)', (tester) async {
+      await pump(tester, state(method: CheckinMethod.cardOrGps, gps: GpsKind.searching), locale: const Locale('ar'));
+      expect(find.text('لم تُعِدّ شركتك أي موقع بعد. راجع قسم الموارد البشرية.'), findsOneWidget);
+    });
+
+    testWidgets('no fix yet: "Finding your location…", button disabled', (tester) async {
+      await pump(tester, state(method: CheckinMethod.anywhere, sites: const [office], gps: GpsKind.searching));
+      expect(find.text('Finding your location…'), findsOneWidget);
+      expect(tester.widget<FilledButton>(find.byKey(const Key('home.check_button'))).onPressed, isNull);
+    });
+
+    testWidgets('processing: progress, no button', (tester) async {
+      await pump(
+        tester,
+        HomeState(
+          employeeName: 'Ahmed Ali',
+          punchMode: PunchMode.auto,
+          isIos: false,
+          locationAccess: LocationAccess.granted,
+          gpsKind: GpsKind.fix,
+          gpsFix: north(0),
+          checkinMethod: CheckinMethod.anywhere,
+          processing: true,
+        ),
+        settle: false,
+      );
+      expect(find.text('Recording…'), findsOneWidget);
+      expect(find.byKey(const Key('home.check_button')), findsNothing);
+    });
+
+    testWidgets('location denied: banner, no site line, no button', (tester) async {
+      await pump(tester, state(method: CheckinMethod.anywhere, location: LocationAccess.denied));
+      expect(find.text('Location is needed to record attendance.'), findsOneWidget);
+      expect(find.byKey(const Key('home.site_status')), findsNothing);
+      expect(find.byKey(const Key('home.check_button')), findsNothing);
+    });
+
+    testWidgets('manual mode: two buttons that check in / out directly', (tester) async {
+      await pump(tester, state(mode: PunchMode.manual, method: CheckinMethod.anywhere, fix: north(0)));
+      await tester.tap(find.byKey(const Key('home.check_in_button')));
+      await tester.tap(find.byKey(const Key('home.check_out_button')));
+      expect(actions.calls, ['checkIn:check_in', 'checkIn:check_out']);
+      expect(find.byKey(const Key('home.scan')), findsNothing);
+      // brand colour only on the expected action: checked in → Check out
+      expect(tester.widget(find.byKey(const Key('home.check_out_button'))), isA<FilledButton>());
+      expect(tester.widget(find.byKey(const Key('home.check_in_button'))), isA<OutlinedButton>());
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('iPhone automatic: Scan card stays as a secondary button', (tester) async {
+      await pump(tester, state(ios: true, method: CheckinMethod.cardOrGps, sites: const [office], fix: north(0)));
+      expect(find.byKey(const Key('home.check_button')), findsOneWidget);
+      expect(find.byKey(const Key('home.scan')), findsOneWidget);
+      expect(find.widgetWithText(OutlinedButton, 'Scan card'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('home.scan')));
+      expect(actions.calls, ['scan']);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('phone without NFC: no banner, the button still works', (tester) async {
+      await pump(
+        tester,
+        state(ios: true, nfc: NfcAvailability.unsupported, method: CheckinMethod.anywhere, fix: north(0)),
+      );
+      expect(find.text('This phone has no NFC. Use another phone.'), findsNothing);
+      expect(tester.widget<FilledButton>(find.byKey(const Key('home.check_button'))).onPressed, isNotNull);
+      expect(find.byKey(const Key('home.scan')), findsNothing, reason: 'an iPad cannot scan a card');
+    });
+
+    testWidgets('status not known yet: neutral "Check in / out" (the server decides)', (tester) async {
+      for (final status in [StatusKind.loading, StatusKind.unavailable]) {
+        await pump(tester, state(method: CheckinMethod.anywhere, fix: north(0), status: status));
+        expect(
+          find.descendant(of: find.byKey(const Key('home.check_button')), matching: find.text('Check in / out')),
+          findsOneWidget,
+        );
+      }
+    });
+
+    testWidgets('status not known yet, Arabic', (tester) async {
+      await pump(tester, state(method: CheckinMethod.anywhere, fix: north(0), status: StatusKind.unavailable),
+          locale: const Locale('ar'));
+      expect(find.text('تسجيل الدخول / الخروج'), findsOneWidget);
+    });
+
+    test('manual mode, card read before choosing: button methods are told to use the buttons', () {
+      expect(state(mode: PunchMode.manual).needActionHint, 'home.need_action');
+      expect(state(mode: PunchMode.manual, method: CheckinMethod.cardOrGps).needActionHint, 'home.use_buttons');
+      expect(state(mode: PunchMode.manual, method: CheckinMethod.anywhere).needActionHint, 'home.use_buttons');
+    });
+
+    testWidgets('NFC switched off on Android: no banner for button methods, the button still works', (
+      tester,
+    ) async {
+      for (final method in [CheckinMethod.cardOrGps, CheckinMethod.anywhere]) {
+        await pump(
+          tester,
+          state(nfc: NfcAvailability.disabled, method: method, sites: const [office], fix: north(0)),
+        );
+        expect(find.text('NFC is off. Turn it on to tap the card.'), findsNothing);
+        expect(tester.widget<FilledButton>(find.byKey(const Key('home.check_button'))).onPressed, isNotNull);
+      }
+    });
+
+    testWidgets('photo required: "the camera opens next"', (tester) async {
+      await pump(tester, state(photo: true, method: CheckinMethod.anywhere, fix: north(0)));
+      expect(
+        find.text('Press the button below; the camera opens next.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('Arabic', (tester) async {
+      await pump(
+        tester,
+        state(method: CheckinMethod.cardOrGps, sites: const [office], fix: north(1234)),
+        locale: const Locale('ar'),
+      );
+      expect(find.text('1.1 كم خارج نطاق Centrix Office'), findsOneWidget);
+      // existing ar.json value of home.check_out (do not change existing keys)
+      expect(
+        find.descendant(of: find.byKey(const Key('home.check_button')), matching: find.text('تسجيل الخروج')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('no overflow at 390 × 844: iPhone, photo, waiting, long site name (EN and AR)', (tester) async {
+      const longName = Site(
+        id: 8,
+        name: 'Centrix Plus Head Office — Sharq, Khalid Bin Al Waleed Street',
+        lat: 29.3759,
+        lng: 47.9774,
+        radiusM: 100,
+      );
+      for (final locale in const [Locale('en'), Locale('ar')]) {
+        for (final mode in PunchMode.values) {
+          await pump(
+            tester,
+            state(
+              ios: true,
+              photo: true,
+              waiting: 3,
+              mode: mode,
+              method: CheckinMethod.anywhere,
+              sites: const [longName],
+              fix: north(1234),
+            ),
+            locale: locale,
+          );
+          expect(tester.takeException(), isNull, reason: '$locale $mode');
+        }
+      }
     });
   });
 

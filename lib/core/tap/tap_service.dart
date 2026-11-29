@@ -70,7 +70,35 @@ class TapService {
     final readAt = _now();
     if (!_debouncer.accept(uid, readAt)) return const TapIgnored();
     onAccepted?.call();
+    return _record(uid, action, readAt, photoRequired: photoRequired, takePhoto: takePhoto);
+  }
 
+  /// Check in / Check out button (check-in methods §5.3): the tap flow without a card. No
+  /// debounce (the button is disabled while one is processed) and no `card_uid` in the punch.
+  Future<TapOutcome> handleButton({
+    required PunchMode mode,
+    PunchAction? selected,
+    bool photoRequired = false,
+    Future<PunchPhoto?> Function()? takePhoto,
+    void Function()? onAccepted,
+  }) async {
+    final action = resolvePunchAction(mode, selected);
+    if (action == null) return const TapNeedsAction();
+    final pressedAt = _now();
+    onAccepted?.call();
+    return _record(null, action, pressedAt, photoRequired: photoRequired, takePhoto: takePhoto);
+  }
+
+  /// Photo → GPS fix → store as Waiting → send (spec §6.2 steps after the debounce).
+  /// [uid] null: a button check-in.
+  Future<TapOutcome> _record(
+    String? uid,
+    PunchAction action,
+    DateTime readAt, {
+    required bool photoRequired,
+    Future<PunchPhoto?> Function()? takePhoto,
+  }) async {
+    final byButton = uid == null;
     // Spec §15.3: the GPS fix is taken while the camera is open.
     final fixWhileCamera = _fixForTap();
     PunchPhoto? photo;
@@ -78,7 +106,7 @@ class TapService {
       photo = await takePhoto?.call();
       if (photo == null) {
         // Cancel discards the tap; the card may be tapped again at once.
-        _debouncer.reset();
+        if (!byButton) _debouncer.reset();
         unawaited(fixWhileCamera);
         return const TapCancelled();
       }
@@ -112,7 +140,7 @@ class TapService {
     );
     if (queuedBehind) {
       unawaited(_queue.flush());
-      return TapSaved(tappedAt: readAt, photoTaken: photo != null);
+      return TapSaved(tappedAt: readAt, photoTaken: photo != null, byButton: byButton);
     }
     await _queue.flush();
 
@@ -125,14 +153,19 @@ class TapService {
         time: row.resultTime,
         tappedAt: readAt,
         photoTaken: photo != null,
+        byButton: byButton,
       ),
       TapStatus.rejected => TapRejected(code: row!.resultCode ?? '', message: row.resultMessage ?? ''),
       _ when row?.lastError == ErrorCodes.accessSwitchedOff => TapSaved(
         tappedAt: readAt,
         photoTaken: photo != null,
         heldBy: ErrorCodes.accessSwitchedOff,
+        byButton: byButton,
       ),
-      _ => _queue.isPaused ? const TapNeedsLogin() : TapSaved(tappedAt: readAt, photoTaken: photo != null),
+      _ =>
+        _queue.isPaused
+            ? const TapNeedsLogin()
+            : TapSaved(tappedAt: readAt, photoTaken: photo != null, byButton: byButton),
     };
   }
 }

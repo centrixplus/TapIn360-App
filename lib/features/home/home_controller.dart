@@ -54,6 +54,8 @@ class HomeController extends StateNotifier<HomeState> {
       punchMode: session.punchMode,
       photoRequired: session.photoRequired,
       companyName: companyNameOf(session),
+      checkinMethod: session.checkinMethod,
+      sites: session.sites,
     );
   }
 
@@ -138,6 +140,27 @@ class HomeController extends StateNotifier<HomeState> {
       onAccepted: () => state = state.copyWith(processing: true),
     );
     if (!mounted) return outcome;
+    _show(outcome);
+    return outcome;
+  }
+
+  /// Check in / Check out button (Card or GPS, Anywhere). [action] null in automatic mode.
+  Future<TapOutcome> onCheckInButton(PunchAction? action, {Future<PunchPhoto?> Function()? takePhoto}) async {
+    if (!state.buttonEnabled) return const TapIgnored();
+    final outcome = await _taps.handleButton(
+      mode: state.punchMode,
+      selected: action,
+      photoRequired: state.photoRequired,
+      takePhoto: takePhoto,
+      onAccepted: () => state = state.copyWith(processing: true),
+    );
+    if (!mounted) return outcome;
+    _show(outcome);
+    return outcome;
+  }
+
+  /// The result of a card tap or a button check-in.
+  void _show(TapOutcome outcome) {
     switch (outcome) {
       case TapIgnored() || TapNeedsAction() || TapNeedsLogin() || TapCancelled():
         state = state.copyWith(processing: false);
@@ -155,7 +178,6 @@ class HomeController extends StateNotifier<HomeState> {
       case TapSaved():
         state = state.copyWith(processing: false, result: outcome, selectedAction: null);
     }
-    return outcome;
   }
 
   void _onGps() {
@@ -168,7 +190,11 @@ class HomeController extends StateNotifier<HomeState> {
         : (fix != null && _tracker.isFresh(fix))
         ? GpsKind.fix
         : GpsKind.searching;
-    state = state.copyWith(gpsKind: kind, gpsAccuracy: fix?.accuracyM);
+    state = state.copyWith(
+      gpsKind: kind,
+      gpsAccuracy: fix?.accuracyM,
+      gpsFix: kind == GpsKind.fix ? fix : null,
+    );
   }
 
   @override

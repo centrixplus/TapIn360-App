@@ -61,13 +61,15 @@ class HomeBanners extends StatelessWidget {
         ],
         LocationAccess.granted || null => const <Widget>[],
       },
-      if (!state.isIos && state.nfc == NfcAvailability.disabled)
+      // Card or GPS / Anywhere: the button works without NFC (check-in methods §5.3), so neither
+      // NFC banner is shown.
+      if (!state.isIos && state.nfc == NfcAvailability.disabled && !state.usesButton)
         _Banner(
           text: 'banner.nfc_off'.tr(),
           button: 'banner.turn_on'.tr(),
           onPressed: actions.openNfcSettings,
         ),
-      if (state.nfc == NfcAvailability.unsupported)
+      if (state.nfc == NfcAvailability.unsupported && !state.usesButton)
         _Banner(text: 'banner.nfc_unsupported'.tr()),
     ];
     return Column(

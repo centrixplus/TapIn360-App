@@ -8,7 +8,9 @@ import '../time/iso_time.dart';
 /// flips it to true when a send gets no answer.
 Map<String, Object?> buildPunchBody({
   required String clientUuid,
-  required String cardUid,
+
+  /// null: a button check-in — the key is left out (check-in methods §4.2).
+  required String? cardUid,
   required PunchAction action,
   required DateTime tappedAt,
   required GpsFix location,
@@ -19,7 +21,7 @@ Map<String, Object?> buildPunchBody({
 }) {
   return {
     'client_uuid': clientUuid,
-    'card_uid': cardUid,
+    'card_uid': ?cardUid,
     'action': action.wire,
     'tapped_at': localIso(tappedAt),
     'offline': offline,

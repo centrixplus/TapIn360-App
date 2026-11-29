@@ -2,7 +2,9 @@ import 'package:flutter/foundation.dart';
 import 'package:nfc_manager/nfc_manager.dart' show NfcAvailability;
 
 import '../../core/api/api_models.dart';
+import '../../core/location/gps_fix.dart';
 import '../../core/location/location_gateway.dart';
+import '../../core/location/site_status.dart';
 import '../../core/tap/tap_outcome.dart';
 
 enum StatusKind { loading, checkedIn, checkedOut, unavailable }
@@ -33,6 +35,9 @@ class HomeState {
     this.lastTapAt,
     this.lastTapSite,
     this.accessSwitchedOff = false,
+    this.checkinMethod = CheckinMethod.card,
+    this.sites = const [],
+    this.gpsFix,
   });
 
   final String employeeName;
@@ -72,14 +77,48 @@ class HomeState {
   /// `403 access_switched_off`: blocking banner, no taps, no camera.
   final bool accessSwitchedOff;
 
+  /// `settings.checkin_method` / `settings.sites` (check-in methods §5.1).
+  final CheckinMethod checkinMethod;
+  final List<Site> sites;
+
+  /// The latest fresh GPS fix (null while searching, off or in error).
+  final GpsFix? gpsFix;
+
   /// First name for "Hello, …".
   String get firstName => employeeName.trim().split(RegExp(r'\s+')).first;
 
   bool get locationBlocked => locationAccess != null && locationAccess != LocationAccess.granted;
   /// iOS reports only enabled / unsupported: an iPad or an iPhone without NFC (the app is
   /// installable there, NFC is not a required device capability) cannot read the card.
+  /// Card or GPS / Anywhere: never blocked, the button works without NFC (check-in methods §5.3).
   bool get nfcBlocked =>
-      nfc != null && (isIos ? nfc == NfcAvailability.unsupported : nfc != NfcAvailability.enabled);
+      !usesButton &&
+      nfc != null &&
+      (isIos ? nfc == NfcAvailability.unsupported : nfc != NfcAvailability.enabled);
+
+  /// Card or GPS / Anywhere: the Check in / Check out button is shown.
+  bool get usesButton => checkinMethod.usesButton;
+
+  /// Manual mode, a card read before choosing (translation key). Card or GPS / Anywhere have no
+  /// "choose, then tap" step: their buttons record directly.
+  String get needActionHint => usesButton ? 'home.use_buttons' : 'home.need_action';
+
+  SiteStatus get siteStatus => siteStatusOf(
+    method: checkinMethod,
+    sites: sites,
+    fix: gpsKind == GpsKind.fix ? gpsFix : null,
+    locationOff: locationBlocked || gpsKind == GpsKind.error,
+  );
+
+  /// Card or GPS: only inside a site; Anywhere: with a GPS fix.
+  bool get buttonEnabled {
+    if (!usesButton || blocked || processing || result != null) return false;
+    return switch (siteStatus) {
+      SiteAt() => true,
+      SiteOutside() => checkinMethod == CheckinMethod.anywhere,
+      _ => false,
+    };
+  }
 
   /// A blocking banner is up: taps are not processed.
   bool get blocked => !loggedIn || accessSwitchedOff || locationBlocked || nfcBlocked;
@@ -106,6 +145,9 @@ class HomeState {
     Object? lastTapAt = _unset,
     Object? lastTapSite = _unset,
     bool? accessSwitchedOff,
+    CheckinMethod? checkinMethod,
+    List<Site>? sites,
+    Object? gpsFix = _unset,
   }) {
     return HomeState(
       employeeName: employeeName ?? this.employeeName,
@@ -132,6 +174,9 @@ class HomeState {
       lastTapAt: identical(lastTapAt, _unset) ? this.lastTapAt : lastTapAt as DateTime?,
       lastTapSite: identical(lastTapSite, _unset) ? this.lastTapSite : lastTapSite as String?,
       accessSwitchedOff: accessSwitchedOff ?? this.accessSwitchedOff,
+      checkinMethod: checkinMethod ?? this.checkinMethod,
+      sites: sites ?? this.sites,
+      gpsFix: identical(gpsFix, _unset) ? this.gpsFix : gpsFix as GpsFix?,
     );
   }
 }

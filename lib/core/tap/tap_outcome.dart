@@ -35,6 +35,7 @@ final class TapSent extends TapOutcome {
     this.time,
     this.tappedAt,
     this.photoTaken = false,
+    this.byButton = false,
   });
 
   /// `check_in` / `check_out`.
@@ -48,6 +49,9 @@ final class TapSent extends TapOutcome {
   /// When the card was read.
   final DateTime? tappedAt;
   final bool photoTaken;
+
+  /// Check in / Check out button: no card was read.
+  final bool byButton;
 }
 
 /// 4xx: refused; never retried.
@@ -62,10 +66,13 @@ final class TapRejected extends TapOutcome {
 
 /// No answer / 5xx: Waiting, sent automatically later.
 final class TapSaved extends TapOutcome {
-  const TapSaved({this.tappedAt, this.photoTaken = false, this.heldBy});
+  const TapSaved({this.tappedAt, this.photoTaken = false, this.heldBy, this.byButton = false});
 
   final DateTime? tappedAt;
   final bool photoTaken;
+
+  /// Check in / Check out button: no card was read.
+  final bool byButton;
 
   /// Why the server could not take it now although it answered, e.g.
   /// `access_switched_off`; the tap still waits and is sent later.

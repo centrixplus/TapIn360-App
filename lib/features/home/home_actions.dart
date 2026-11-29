@@ -5,6 +5,9 @@ abstract interface class HomeActions {
   void scan();
   void selectAction(PunchAction action);
   void cancelAction();
+
+  /// Check in / Check out button (check-in methods §5.3); null in automatic mode.
+  void checkIn(PunchAction? action);
   void openHistory();
   void openSettings();
   void allowLocation();

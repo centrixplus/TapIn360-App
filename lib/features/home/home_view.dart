@@ -8,6 +8,7 @@ import 'home_state.dart';
 import 'widgets/home_banners.dart';
 import 'widgets/home_chips.dart';
 import 'widgets/home_header.dart';
+import 'widgets/site_status_line.dart';
 import 'widgets/status_card.dart';
 import 'widgets/tap_panel.dart';
 
@@ -46,6 +47,10 @@ class HomeView extends StatelessWidget {
                           const SizedBox(height: TapInSpace.s4),
                           HomeBanners(state: state, actions: actions),
                           StatusCard(state: state),
+                          if (state.usesButton) ...[
+                            const SizedBox(height: TapInSpace.s2),
+                            SiteStatusLine(state: state),
+                          ],
                           const SizedBox(height: TapInSpace.s4),
                           Expanded(
                             child: TapPanel(state: state, actions: actions),

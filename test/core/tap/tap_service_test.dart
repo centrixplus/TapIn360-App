@@ -337,6 +337,81 @@ void main() {
     });
   });
 
+  group('button check-in (Card or GPS, Anywhere)', () {
+    test('same flow as a tap, but no card_uid in the punch', () async {
+      final outcome = await service.handleButton(mode: PunchMode.auto);
+      expect(outcome, isA<TapSent>());
+      expect((outcome as TapSent).byButton, isTrue);
+      final body = sent.single;
+      expect(body.containsKey('card_uid'), isFalse);
+      expect(body['action'], 'auto');
+      expect(body['offline'], isFalse);
+      expect((body['location']! as Map)['accuracy_m'], 19);
+      expect(body['device'], {'hardware_id': 'a1b2c3d4e5f60718', 'local_ip': '192.168.1.25'});
+    });
+
+    test('manual mode sends the pressed action; none → needs action, nothing stored', () async {
+      expect(await service.handleButton(mode: PunchMode.manual), isA<TapNeedsAction>());
+      expect(sent, isEmpty);
+      await service.handleButton(mode: PunchMode.manual, selected: PunchAction.checkOut);
+      expect(sent.single['action'], 'check_out');
+    });
+
+    test('needs a GPS fix', () async {
+      fix = null;
+      expect(await service.handleButton(mode: PunchMode.auto), isA<TapNoGps>());
+      expect(sent, isEmpty);
+    });
+
+    test('two presses in a row are both processed (no card debounce)', () async {
+      await service.handleButton(mode: PunchMode.auto);
+      await service.handleButton(mode: PunchMode.auto);
+      expect(sent, hasLength(2));
+    });
+
+    test('an unanswered button check-in is saved and resent later, still without card_uid', () async {
+      answer = (_) => const ApiUnreachable('timeout');
+      final outcome = await service.handleButton(mode: PunchMode.auto);
+      expect(outcome, isA<TapSaved>());
+      expect((outcome as TapSaved).byButton, isTrue);
+      answer = (_) => const ApiOk(PunchResult(result: 'check_in', message: 'ok'));
+      await queue.flush();
+      expect(sent, hasLength(2));
+      expect(sent.last.containsKey('card_uid'), isFalse);
+      expect(sent.last['offline'], isTrue);
+    });
+
+    test('a card tap is unchanged: card_uid sent, not byButton', () async {
+      final outcome = await service.handle('04DB8FE23B1590', mode: PunchMode.auto) as TapSent;
+      expect(outcome.byButton, isFalse);
+      expect(sent.single['card_uid'], '04DB8FE23B1590');
+    });
+
+    test('photo required: the photo is sent; Cancel → nothing stored or sent', () async {
+      final photo = PunchPhoto(
+        jpeg: Uint8List.fromList([0xFF, 0xD8, 1, 2, 0xFF, 0xD9]),
+        takenAt: DateTime.utc(2026, 11, 17, 6, 2, 15),
+        faces: 1,
+      );
+      final cancelled = await service.handleButton(
+        mode: PunchMode.auto,
+        photoRequired: true,
+        takePhoto: () async => null,
+      );
+      expect(cancelled, isA<TapCancelled>());
+      expect(await store.recent(), isEmpty);
+      expect(sent, isEmpty);
+      final outcome = await service.handleButton(
+        mode: PunchMode.auto,
+        photoRequired: true,
+        takePhoto: () async => photo,
+      );
+      expect((outcome as TapSent).photoTaken, isTrue);
+      expect(sent.single['photo'], photo.toJson());
+      expect(sent.single.containsKey('card_uid'), isFalse);
+    });
+  });
+
   test('403 access_switched_off: Saved with the reason, still Waiting (sent when the seat is back on)', () async {
     var switchedOff = 0;
     queue.onSwitchedOff = () => switchedOff++;

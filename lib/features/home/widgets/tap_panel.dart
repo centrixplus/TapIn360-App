@@ -1,6 +1,7 @@
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:nfc_manager/nfc_manager.dart' show NfcAvailability;
 
 import '../../../app/tokens.dart';
 import '../../../core/api/api_models.dart';
@@ -10,7 +11,8 @@ import '../home_actions.dart';
 import '../home_state.dart';
 
 /// The big tap card: NFC motif, instruction, and the iPhone **Scan card** or
-/// manual **Check in** / **Check out** buttons.
+/// manual **Check in** / **Check out** buttons; for Card or GPS / Anywhere the
+/// **Check in** / **Check out** button (check-in methods §5.3).
 class TapPanel extends StatelessWidget {
   const TapPanel({super.key, required this.state, required this.actions});
 
@@ -58,6 +60,9 @@ class TapPanel extends StatelessWidget {
     if (state.blocked) return ('home.paused'.tr(), null);
     if (state.processing) return ('home.processing'.tr(), null);
     final photo = state.photoRequired;
+    if (state.usesButton) {
+      return ('home.gps_title'.tr(), photo ? 'home.gps_detail_photo'.tr() : 'home.gps_detail'.tr());
+    }
     if (state.punchMode == PunchMode.manual) {
       return switch (state.selectedAction) {
         PunchAction.checkIn => (state.isIos ? 'home.selected_in_ios'.tr() : 'home.selected_in'.tr(), null),
@@ -73,6 +78,7 @@ class TapPanel extends StatelessWidget {
 
   List<Widget> _buttons() {
     if (state.blocked || state.processing) return const [];
+    if (state.usesButton) return _checkInButtons();
     final manual = state.punchMode == PunchMode.manual;
     final selected = state.selectedAction;
     return [
@@ -114,6 +120,68 @@ class TapPanel extends StatelessWidget {
       ],
       if (manual && selected != null)
         TextButton(onPressed: actions.cancelAction, child: Text('common.cancel'.tr())),
+    ];
+  }
+
+  /// Card or GPS / Anywhere: Check in / Check out (automatic: one button labelled from the status;
+  /// manual: both, the expected one filled). iPhone in automatic mode keeps Scan card as a
+  /// secondary button.
+  List<Widget> _checkInButtons() {
+    VoidCallback? press(PunchAction? action) => state.buttonEnabled ? () => actions.checkIn(action) : null;
+    final manual = state.punchMode == PunchMode.manual;
+    final checkedIn = state.statusKind == StatusKind.checkedIn;
+    Widget manualButton(PunchAction action, {required bool primary}) {
+      final key = Key(action == PunchAction.checkIn ? 'home.check_in_button' : 'home.check_out_button');
+      final onPressed = press(action);
+      final icon = Icon(action == PunchAction.checkIn ? Icons.login_rounded : Icons.logout_rounded);
+      final label = Text(action == PunchAction.checkIn ? 'home.check_in'.tr() : 'home.check_out'.tr());
+      return primary
+          ? FilledButton.icon(key: key, onPressed: onPressed, icon: icon, label: label)
+          : OutlinedButton.icon(key: key, onPressed: onPressed, icon: icon, label: label);
+    }
+
+    return [
+      const SizedBox(height: 20),
+      if (manual)
+        Row(
+          children: [
+            Expanded(child: manualButton(PunchAction.checkIn, primary: !checkedIn)),
+            const SizedBox(width: 12),
+            Expanded(child: manualButton(PunchAction.checkOut, primary: checkedIn)),
+          ],
+        )
+      else
+        SizedBox(
+          width: double.infinity,
+          child: FilledButton.icon(
+            key: const Key('home.check_button'),
+            onPressed: press(null),
+            icon: Icon(switch (state.statusKind) {
+              StatusKind.checkedIn => Icons.logout_rounded,
+              StatusKind.checkedOut => Icons.login_rounded,
+              StatusKind.loading || StatusKind.unavailable => Icons.swap_horiz_rounded,
+            }),
+            // Status not known yet (e.g. started offline): the server decides (action auto).
+            label: Text(switch (state.statusKind) {
+              StatusKind.checkedIn => 'home.check_out'.tr(),
+              StatusKind.checkedOut => 'home.check_in'.tr(),
+              StatusKind.loading || StatusKind.unavailable => 'home.check_in_out'.tr(),
+            }),
+          ),
+        ),
+      // Not on an iPad or an iPhone without NFC (the button is usable there, Scan card is not).
+      if (state.isIos && !manual && state.nfc != NfcAvailability.unsupported) ...[
+        const SizedBox(height: 12),
+        SizedBox(
+          width: double.infinity,
+          child: OutlinedButton.icon(
+            key: const Key('home.scan'),
+            onPressed: actions.scan,
+            icon: const Icon(Icons.contactless_rounded),
+            label: Text('home.scan_card'.tr()),
+          ),
+        ),
+      ],
     ];
   }
 }

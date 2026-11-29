@@ -14,6 +14,8 @@ class Session {
     this.employee,
     this.punchMode = PunchMode.auto,
     this.photoRequired = false,
+    this.checkinMethod = CheckinMethod.card,
+    this.sites = const [],
     this.expired = false,
     this.company,
     this.accessSwitchedOff = false,
@@ -29,6 +31,10 @@ class Session {
 
   /// `settings.photo_required` (spec §15): open the camera on every tap.
   final bool photoRequired;
+
+  /// `settings.checkin_method` / `settings.sites` (check-in methods §5.1).
+  final CheckinMethod checkinMethod;
+  final List<Site> sites;
 
   /// The last session ended with a 401 (token revoked), not a logout.
   final bool expired;
@@ -62,6 +68,8 @@ class Session {
     required Employee employee,
     required PunchMode punchMode,
     required bool photoRequired,
+    CheckinMethod checkinMethod = CheckinMethod.card,
+    List<Site> sites = const [],
   }) {
     return Session(
       deviceId: deviceId,
@@ -70,6 +78,8 @@ class Session {
       employee: employee,
       punchMode: punchMode,
       photoRequired: photoRequired,
+      checkinMethod: checkinMethod,
+      sites: sites,
       company: company,
     );
   }
@@ -79,6 +89,8 @@ class Session {
     required Employee employee,
     required PunchMode punchMode,
     required bool photoRequired,
+    CheckinMethod checkinMethod = CheckinMethod.card,
+    List<Site> sites = const [],
   }) {
     return Session(
       deviceId: deviceId,
@@ -87,6 +99,8 @@ class Session {
       employee: employee,
       punchMode: punchMode,
       photoRequired: photoRequired,
+      checkinMethod: checkinMethod,
+      sites: sites,
       company: company,
       loggingOut: loggingOut,
     );
@@ -102,6 +116,8 @@ class Session {
       serverUrl: serverUrl,
       punchMode: punchMode,
       photoRequired: photoRequired,
+      checkinMethod: checkinMethod,
+      sites: sites,
       expired: expired,
       company: company,
     );
@@ -115,6 +131,8 @@ class Session {
       employee: employee,
       punchMode: punchMode,
       photoRequired: photoRequired,
+      checkinMethod: checkinMethod,
+      sites: sites,
       expired: expired,
       company: company,
       accessSwitchedOff: accessSwitchedOff ?? this.accessSwitchedOff,

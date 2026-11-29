@@ -180,6 +180,42 @@ void main() {
     expect((await storage.load()).punchMode, PunchMode.manual);
   });
 
+  group('check-in method and sites (check-in methods §5.1)', () {
+    const office = Site(id: 7, name: 'Centrix Office', lat: 29.3759, lng: 47.9774, radiusM: 100);
+
+    test('login stores them; applyStatus replaces them', () async {
+      await build(
+        initial: const Session(deviceId: 'dev-1', serverUrl: base),
+      );
+      adapter.handler = (_) => jsonResponse(200, {
+        ...loginOk(),
+        'settings': {
+          'punch_mode': 'auto',
+          'photo_required': false,
+          'checkin_method': 'card_or_gps',
+          'sites': [office.toJson()],
+        },
+      });
+      await controller.login('041234567890', '1234');
+      expect(controller.state.checkinMethod, CheckinMethod.cardOrGps);
+      expect(controller.state.sites, [office]);
+      expect((await storage.load()).checkinMethod, CheckinMethod.cardOrGps);
+      expect((await storage.load()).sites, [office]);
+
+      await controller.applyStatus(
+        const StatusResult(
+          employee: Employee(id: 17, name: 'Ahmed Ali'),
+          state: AttendanceState.checkedOut,
+          punchMode: PunchMode.auto,
+        ),
+      );
+      expect(controller.state.checkinMethod, CheckinMethod.card);
+      expect(controller.state.sites, isEmpty);
+      expect((await storage.load()).checkinMethod, CheckinMethod.card);
+      expect((await storage.load()).sites, isEmpty);
+    });
+  });
+
   test('logout calls POST /logout, discards waiting taps and clears the token', () async {
     await build(initial: loggedIn);
     await taps.insert(waitingTap(uuid: 'a'));

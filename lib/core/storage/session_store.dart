@@ -20,6 +20,8 @@ class SessionStore {
   static const _kCompany = 'company';
   static const _kDeviceId = 'device_id';
   static const _kSwitchedOff = 'access_switched_off';
+  static const _kCheckinMethod = 'checkin_method';
+  static const _kSites = 'sites';
 
   final KeyValueStore _kv;
   final String Function() _newDeviceId;
@@ -57,10 +59,22 @@ class SessionStore {
       employee: employeeJson == null ? null : Employee.fromJson(jsonDecode(employeeJson)),
       punchMode: PunchMode.parse(await _kv.read(_kPunchMode)),
       photoRequired: await _kv.read(_kPhotoRequired) == 'true',
+      checkinMethod: CheckinMethod.parse(await _kv.read(_kCheckinMethod)),
+      sites: _decodeSites(await _kv.read(_kSites)),
       company: companyJson == null ? null : Company.fromJson(jsonDecode(companyJson)),
       // Kept across restarts: taps stay blocked until a /status succeeds.
       accessSwitchedOff: token != null && await _kv.read(_kSwitchedOff) == 'true',
     );
+  }
+
+  /// Corrupt `sites` JSON → no sites (the rest of the session is kept).
+  static List<Site> _decodeSites(String? json) {
+    if (json == null) return const [];
+    try {
+      return Site.listFromJson(jsonDecode(json));
+    } on FormatException {
+      return const [];
+    }
   }
 
   Future<void> saveSwitchedOff(bool off) => _kv.write(_kSwitchedOff, off ? 'true' : null);
@@ -82,9 +96,17 @@ class SessionStore {
     required Employee employee,
     required PunchMode punchMode,
     bool photoRequired = false,
+    CheckinMethod checkinMethod = CheckinMethod.card,
+    List<Site> sites = const [],
   }) async {
     await _kv.write(_kToken, token);
-    await saveEmployee(employee: employee, punchMode: punchMode, photoRequired: photoRequired);
+    await saveEmployee(
+      employee: employee,
+      punchMode: punchMode,
+      photoRequired: photoRequired,
+      checkinMethod: checkinMethod,
+      sites: sites,
+    );
   }
 
   /// Employee and the company settings from `/login` or `/status`.
@@ -92,15 +114,22 @@ class SessionStore {
     required Employee employee,
     required PunchMode punchMode,
     bool photoRequired = false,
+    CheckinMethod checkinMethod = CheckinMethod.card,
+    List<Site> sites = const [],
   }) async {
     await _kv.write(_kEmployee, jsonEncode(employee.toJson()));
     await _kv.write(_kPunchMode, punchMode.name);
     await _kv.write(_kPhotoRequired, '$photoRequired');
+    await _kv.write(_kCheckinMethod, checkinMethod.wire);
+    await _kv.write(_kSites, jsonEncode([for (final site in sites) site.toJson()]));
   }
 
   Future<void> clearLogin() async {
     await _kv.write(_kToken, null);
     await _kv.write(_kEmployee, null);
     await _kv.write(_kSwitchedOff, null);
+    // The company's site points are not kept after logout or Change company.
+    await _kv.write(_kCheckinMethod, null);
+    await _kv.write(_kSites, null);
   }
 }

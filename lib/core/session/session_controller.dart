@@ -58,6 +58,8 @@ class SessionController extends StateNotifier<Session> {
         employee: value.employee,
         punchMode: value.punchMode,
         photoRequired: value.photoRequired,
+        checkinMethod: value.checkinMethod,
+        sites: value.sites,
       );
       await _storage.saveSwitchedOff(false);
       // Waiting taps of someone else must never be sent with this token.
@@ -67,6 +69,8 @@ class SessionController extends StateNotifier<Session> {
         employee: value.employee,
         punchMode: value.punchMode,
         photoRequired: value.photoRequired,
+        checkinMethod: value.checkinMethod,
+        sites: value.sites,
       );
       _queue.resume();
       unawaited(_queue.flush());
@@ -84,11 +88,15 @@ class SessionController extends StateNotifier<Session> {
       employee: status.employee,
       punchMode: status.punchMode,
       photoRequired: status.photoRequired,
+      checkinMethod: status.checkinMethod,
+      sites: status.sites,
     );
     await _storage.saveEmployee(
       employee: status.employee,
       punchMode: status.punchMode,
       photoRequired: status.photoRequired,
+      checkinMethod: status.checkinMethod,
+      sites: status.sites,
     );
     if (wasOff) {
       await _storage.saveSwitchedOff(false);

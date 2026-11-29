@@ -56,6 +56,70 @@ void main() {
     expect(after.deviceId, before.deviceId);
   });
 
+  group('check-in method and sites (check-in methods §5.1)', () {
+    const office = Site(id: 7, name: 'Centrix Office', lat: 29.3759, lng: 47.9774, radiusM: 100);
+
+    test('clearLogin forgets the method and the site points', () async {
+      await store.saveLogin(
+        token: 't',
+        employee: const Employee(id: 1, name: 'A'),
+        punchMode: PunchMode.auto,
+        checkinMethod: CheckinMethod.anywhere,
+        sites: const [office],
+      );
+      await store.clearLogin();
+      final after = await store.load();
+      expect(after.checkinMethod, CheckinMethod.card);
+      expect(after.sites, isEmpty);
+    });
+
+    test('survive a restart; saveEmployee overwrites both', () async {
+      await store.load();
+      await store.saveLogin(
+        token: 'tok',
+        employee: const Employee(id: 17, name: 'Ahmed Ali'),
+        punchMode: PunchMode.auto,
+        checkinMethod: CheckinMethod.anywhere,
+        sites: const [office],
+      );
+      final restarted = await SessionStore(kv, newDeviceId: () => 'other').load();
+      expect(restarted.checkinMethod, CheckinMethod.anywhere);
+      expect(restarted.sites, [office]);
+      await store.saveEmployee(
+        employee: const Employee(id: 17, name: 'Ahmed Ali'),
+        punchMode: PunchMode.auto,
+        checkinMethod: CheckinMethod.card,
+        sites: const [],
+      );
+      final session = await store.load();
+      expect(session.checkinMethod, CheckinMethod.card);
+      expect(session.sites, isEmpty);
+    });
+
+    test('nothing stored: card, no sites', () async {
+      final session = await store.load();
+      expect(session.checkinMethod, CheckinMethod.card);
+      expect(session.sites, isEmpty);
+    });
+
+    test('corrupt sites JSON: no sites, the session is kept', () async {
+      await store.saveServerUrl('https://erp.client.com/nfc/api/v1');
+      await store.saveLogin(
+        token: 'tok',
+        employee: const Employee(id: 17, name: 'Ahmed Ali'),
+        punchMode: PunchMode.auto,
+        checkinMethod: CheckinMethod.cardOrGps,
+        sites: const [office],
+      );
+      kv.values['sites'] = '[{"id": 7,';
+      final session = await store.load();
+      expect(session.sites, isEmpty);
+      expect(session.checkinMethod, CheckinMethod.cardOrGps);
+      expect(session.token, 'tok');
+      expect(session.serverUrl, 'https://erp.client.com/nfc/api/v1');
+    });
+  });
+
   test('unreadable storage (e.g. Android keystore lost) resets instead of crashing', () async {
     kv.failReads = true;
     final session = await store.load();

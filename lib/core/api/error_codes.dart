@@ -35,6 +35,12 @@ abstract final class ErrorCodes {
   /// Not a decodable JPEG/PNG, or over 1 MB (§15).
   static const invalidPhoto = 'invalid_photo';
 
+  /// Button check-in by an employee whose method is the card (check-in methods §4.2). Final.
+  static const cardRequired = 'card_required';
+
+  /// Card or GPS, and the company has no site with a map point (check-in methods §4.2). Final.
+  static const noSites = 'no_sites';
+
   static const all = {
     badRequest,
     invalidCredentials,
@@ -56,6 +62,8 @@ abstract final class ErrorCodes {
     cannotRecord,
     photoRequired,
     invalidPhoto,
+    cardRequired,
+    noSites,
   };
 
   // App-side codes stored on rejected taps (never sent by a server).

@@ -143,18 +143,19 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
   Future<void> _onUid(String uid) async {
     if (!mounted || !_visible) return;
     final outcome = await _controller.onCardRead(uid, takePhoto: _takePhoto);
-    if (outcome is TapNeedsAction) _hint('home.need_action'.tr());
+    if (outcome is TapNeedsAction) _hint(ref.read(homeControllerProvider).needActionHint.tr());
   }
 
   /// Full-screen front camera (spec §15.3). Home stays active underneath, so
-  /// the GPS stream keeps running while the photo is taken.
-  Future<PunchPhoto?> _takePhoto() async {
+  /// the GPS stream keeps running while the photo is taken. [cardRead] false: the
+  /// Check in button (no "Card read at" line).
+  Future<PunchPhoto?> _takePhoto({bool cardRead = true}) async {
     if (!mounted) return null;
     return Navigator.of(context).push<PunchPhoto?>(
       MaterialPageRoute(
         fullscreenDialog: true,
         builder: (_) => PhotoCaptureScreen(
-          cardReadAt: DateTime.now(),
+          cardReadAt: cardRead ? DateTime.now() : null,
           camera: CameraPluginSession(),
           faceFinder: MlKitFaceFinder(),
           encode: compressPhotoInBackground,
@@ -210,6 +211,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
 
   @override
   void cancelAction() => _controller.cancelAction();
+
+  @override
+  void checkIn(PunchAction? action) =>
+      unawaited(_controller.onCheckInButton(action, takePhoto: () => _takePhoto(cardRead: false)));
 
   @override
   void openHistory() => _openPage(Routes.history);
