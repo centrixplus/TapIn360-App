@@ -16,7 +16,9 @@ class Session {
     this.photoRequired = false,
     this.checkinMethod = CheckinMethod.card,
     this.sites = const [],
+    this.faceCheck = FaceCheck.off,
     this.expired = false,
+    this.faceDeclined = false,
     this.company,
     this.accessSwitchedOff = false,
     this.loggingOut = false,
@@ -36,8 +38,15 @@ class Session {
   final CheckinMethod checkinMethod;
   final List<Site> sites;
 
+  /// `settings.face_check` (face check §3.7).
+  final FaceCheck faceCheck;
+
   /// The last session ended with a 401 (token revoked), not a logout.
   final bool expired;
+
+  /// The last session ended with **Not now** on the face check consent screen: Login says
+  /// "Ask HR about face check." (not kept across restarts).
+  final bool faceDeclined;
 
   /// Company picked by code (TapIn360); null with a custom server URL.
   final Company? company;
@@ -57,6 +66,12 @@ class Session {
   /// Logged in and not switched off or logging out: a tap may be taken.
   bool get canTap => isLoggedIn && !accessSwitchedOff && !loggingOut;
 
+  /// Face check is on for this employee and no face is registered: the router shows the
+  /// registration flow instead of Home (face check §4.1). Not while switched off (Home explains
+  /// that block) or logging out.
+  bool get needsFaceRegistration =>
+      isLoggedIn && !accessSwitchedOff && !loggingOut && faceCheck.needsRegistration;
+
   Session withServer(String url, {Company? company}) =>
       Session(deviceId: deviceId, serverUrl: url, company: company);
 
@@ -70,6 +85,7 @@ class Session {
     required bool photoRequired,
     CheckinMethod checkinMethod = CheckinMethod.card,
     List<Site> sites = const [],
+    FaceCheck faceCheck = FaceCheck.off,
   }) {
     return Session(
       deviceId: deviceId,
@@ -80,6 +96,7 @@ class Session {
       photoRequired: photoRequired,
       checkinMethod: checkinMethod,
       sites: sites,
+      faceCheck: faceCheck,
       company: company,
     );
   }
@@ -91,6 +108,7 @@ class Session {
     required bool photoRequired,
     CheckinMethod checkinMethod = CheckinMethod.card,
     List<Site> sites = const [],
+    FaceCheck faceCheck = FaceCheck.off,
   }) {
     return Session(
       deviceId: deviceId,
@@ -101,16 +119,23 @@ class Session {
       photoRequired: photoRequired,
       checkinMethod: checkinMethod,
       sites: sites,
+      faceCheck: faceCheck,
       company: company,
       loggingOut: loggingOut,
     );
   }
 
+  /// Face check changed without a `/status`: the face was registered, or a punch answered
+  /// `face_registration_required` (face check §4). [photoRequired] when photos change with it.
+  Session withFaceCheck(FaceCheck faceCheck, {bool? photoRequired}) =>
+      _copy(faceCheck: faceCheck, photoRequired: photoRequired);
+
   Session switchedOff() => _copy(accessSwitchedOff: true);
 
   Session beginLogout() => _copy(loggingOut: true);
 
-  Session loggedOut({required bool expired}) {
+  /// A logged-out session has no face check; [faceDeclined]: ended by **Not now**.
+  Session loggedOut({required bool expired, bool faceDeclined = false}) {
     return Session(
       deviceId: deviceId,
       serverUrl: serverUrl,
@@ -119,21 +144,24 @@ class Session {
       checkinMethod: checkinMethod,
       sites: sites,
       expired: expired,
+      faceDeclined: faceDeclined,
       company: company,
     );
   }
 
-  Session _copy({bool? accessSwitchedOff, bool? loggingOut}) {
+  Session _copy({bool? accessSwitchedOff, bool? loggingOut, FaceCheck? faceCheck, bool? photoRequired}) {
     return Session(
       deviceId: deviceId,
       serverUrl: serverUrl,
       token: token,
       employee: employee,
       punchMode: punchMode,
-      photoRequired: photoRequired,
+      photoRequired: photoRequired ?? this.photoRequired,
       checkinMethod: checkinMethod,
       sites: sites,
+      faceCheck: faceCheck ?? this.faceCheck,
       expired: expired,
+      faceDeclined: faceDeclined,
       company: company,
       accessSwitchedOff: accessSwitchedOff ?? this.accessSwitchedOff,
       loggingOut: loggingOut ?? this.loggingOut,

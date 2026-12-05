@@ -9,6 +9,8 @@ const photoSize = Size(480, 640);
 /// A synthetic face: centred, 50 % of the width, looking straight at the
 /// camera, all landmarks where a real face has them. Pass [box] to move or
 /// resize it (landmarks follow the box) and [without] to drop landmarks.
+/// [eyes] sets both eye-open probabilities (null: classification off);
+/// [leftEye] / [rightEye] set one of them.
 FaceInfo face({
   Rect box = const Rect.fromLTWH(120, 170, 240, 300),
   double? yaw = 0,
@@ -16,6 +18,9 @@ FaceInfo face({
   double? pitch = 0,
   Set<FaceLandmarkKind> without = const {},
   Map<FaceLandmarkKind, Offset> moved = const {},
+  double? eyes,
+  double? leftEye,
+  double? rightEye,
 }) {
   Offset at(double fx, double fy) => Offset(box.left + fx * box.width, box.top + fy * box.height);
   final marks = {
@@ -27,7 +32,15 @@ FaceInfo face({
     FaceLandmarkKind.bottomMouth: at(0.5, 0.84),
   }..addAll(moved);
   marks.removeWhere((kind, _) => without.contains(kind));
-  return FaceInfo(box: box, yaw: yaw, roll: roll, pitch: pitch, landmarks: marks);
+  return FaceInfo(
+    box: box,
+    yaw: yaw,
+    roll: roll,
+    pitch: pitch,
+    landmarks: marks,
+    leftEyeOpen: leftEye ?? eyes,
+    rightEyeOpen: rightEye ?? eyes,
+  );
 }
 
 FaceScan scanOf(List<FaceInfo> faces, [Size size = photoSize]) => FaceScan(faces, size);

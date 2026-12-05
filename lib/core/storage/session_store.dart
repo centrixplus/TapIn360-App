@@ -22,6 +22,7 @@ class SessionStore {
   static const _kSwitchedOff = 'access_switched_off';
   static const _kCheckinMethod = 'checkin_method';
   static const _kSites = 'sites';
+  static const _kFaceCheck = 'face_check';
 
   final KeyValueStore _kv;
   final String Function() _newDeviceId;
@@ -61,6 +62,7 @@ class SessionStore {
       photoRequired: await _kv.read(_kPhotoRequired) == 'true',
       checkinMethod: CheckinMethod.parse(await _kv.read(_kCheckinMethod)),
       sites: _decodeSites(await _kv.read(_kSites)),
+      faceCheck: _decodeFaceCheck(await _kv.read(_kFaceCheck)),
       company: companyJson == null ? null : Company.fromJson(jsonDecode(companyJson)),
       // Kept across restarts: taps stay blocked until a /status succeeds.
       accessSwitchedOff: token != null && await _kv.read(_kSwitchedOff) == 'true',
@@ -74,6 +76,16 @@ class SessionStore {
       return Site.listFromJson(jsonDecode(json));
     } on FormatException {
       return const [];
+    }
+  }
+
+  /// Missing (the app before face check) or corrupt `face_check` → off (the rest is kept).
+  static FaceCheck _decodeFaceCheck(String? json) {
+    if (json == null) return FaceCheck.off;
+    try {
+      return FaceCheck.fromJson(jsonDecode(json));
+    } on FormatException {
+      return FaceCheck.off;
     }
   }
 
@@ -98,6 +110,7 @@ class SessionStore {
     bool photoRequired = false,
     CheckinMethod checkinMethod = CheckinMethod.card,
     List<Site> sites = const [],
+    FaceCheck faceCheck = FaceCheck.off,
   }) async {
     await _kv.write(_kToken, token);
     await saveEmployee(
@@ -106,6 +119,7 @@ class SessionStore {
       photoRequired: photoRequired,
       checkinMethod: checkinMethod,
       sites: sites,
+      faceCheck: faceCheck,
     );
   }
 
@@ -116,12 +130,21 @@ class SessionStore {
     bool photoRequired = false,
     CheckinMethod checkinMethod = CheckinMethod.card,
     List<Site> sites = const [],
+    FaceCheck faceCheck = FaceCheck.off,
   }) async {
     await _kv.write(_kEmployee, jsonEncode(employee.toJson()));
     await _kv.write(_kPunchMode, punchMode.name);
     await _kv.write(_kPhotoRequired, '$photoRequired');
     await _kv.write(_kCheckinMethod, checkinMethod.wire);
     await _kv.write(_kSites, jsonEncode([for (final site in sites) site.toJson()]));
+    await _kv.write(_kFaceCheck, jsonEncode(faceCheck.toJson()));
+  }
+
+  /// Face check changed without a `/status` (face registered, or a punch said registration is
+  /// required); [photoRequired] when photos change with it.
+  Future<void> saveFaceCheck(FaceCheck faceCheck, {bool? photoRequired}) async {
+    await _kv.write(_kFaceCheck, jsonEncode(faceCheck.toJson()));
+    if (photoRequired != null) await _kv.write(_kPhotoRequired, '$photoRequired');
   }
 
   Future<void> clearLogin() async {
@@ -131,5 +154,6 @@ class SessionStore {
     // The company's site points are not kept after logout or Change company.
     await _kv.write(_kCheckinMethod, null);
     await _kv.write(_kSites, null);
+    await _kv.write(_kFaceCheck, null);
   }
 }

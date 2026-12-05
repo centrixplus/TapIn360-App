@@ -2,6 +2,7 @@ import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
 
 import '../../app/tokens.dart';
+import '../../core/tap/tap_outcome.dart';
 import '../result/result_overlay.dart';
 import 'home_actions.dart';
 import 'home_state.dart';
@@ -68,7 +69,12 @@ class HomeView extends StatelessWidget {
         ),
         if (result != null)
           Positioned.fill(
-            child: ResultOverlay(key: ValueKey(result), outcome: result, onClose: actions.dismissResult),
+            child: ResultOverlay(
+              key: ValueKey(result),
+              outcome: result,
+              onClose: actions.dismissResult,
+              onRetry: result is TapRejected && result.canRetryFace ? actions.retryFace : null,
+            ),
           ),
       ],
     );

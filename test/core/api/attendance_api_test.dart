@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nfc_attendance/core/api/api_models.dart';
@@ -414,6 +417,65 @@ void main() {
     test('connection error → unreachable', () async {
       adapter.handler = (request) => throw DioException.connectionError(requestOptions: request, reason: 'x');
       expect((await api.probe(base)).kind, ProbeKind.unreachable);
+    });
+  });
+
+  group('face/register (face check §3.6)', () {
+    final photos = [
+      Uint8List.fromList([0xFF, 0xD8, 1, 0xFF, 0xD9]),
+      Uint8List.fromList([0xFF, 0xD8, 2, 0xFF, 0xD9]),
+    ];
+
+    Future<ApiOutcome<bool>> register() => api.registerFace(
+      photos: photos,
+      appVersion: '1.1.0+5',
+      hardwareId: 'a1b2c3d4e5f60718',
+      localIp: '192.168.1.25',
+    );
+
+    test('POSTs both photos (base64) with consent, app version and device, with the Bearer token', () async {
+      adapter.handler = (_) => jsonResponse(200, {'registered': true, 'message': 'Face registered.'});
+      final outcome = await register();
+      expect((outcome as ApiOk<bool>).value, isTrue);
+      final request = adapter.requests.single;
+      expect(request.method, 'POST');
+      expect(request.uri.toString(), '$base/face/register');
+      expect(request.headers['Authorization'], 'Bearer tok-1');
+      expect(adapter.bodyOf(0), {
+        'photos': [base64Encode(photos[0]), base64Encode(photos[1])],
+        'consent': true,
+        'app_version': '1.1.0+5',
+        'device': {'hardware_id': 'a1b2c3d4e5f60718', 'local_ip': '192.168.1.25'},
+      });
+    });
+
+    const refusals = <(int, String)>[
+      (409, 'already_registered'),
+      (409, 'face_check_off'),
+      (422, 'consent_required'),
+      (422, 'invalid_photo'),
+      (422, 'no_face'),
+      (422, 'two_faces'),
+      (422, 'face_photos_differ'),
+      (403, 'device_not_allowed'),
+    ];
+    for (final (status, code) in refusals) {
+      test('$status $code → rejected with the server message', () async {
+        adapter.handler = (_) => jsonResponse(status, errorBody(code, 'msg $code'));
+        final rejected = await register() as ApiRejected<bool>;
+        expect((rejected.status, rejected.code, rejected.message), (status, code, 'msg $code'));
+      });
+    }
+
+    test('200 without "registered": true is not taken as registered', () async {
+      adapter.handler = (_) => jsonResponse(200, {'ok': true});
+      expect(await register(), isA<ApiUnreachable<bool>>());
+    });
+
+    test('connection error → unreachable', () async {
+      adapter.handler = (request) =>
+          throw DioException.connectionError(requestOptions: request, reason: 'Connection refused');
+      expect(await register(), isA<ApiUnreachable<bool>>());
     });
   });
 }

@@ -22,12 +22,17 @@ void main() {
   tearDownAll(() => taps.close());
   setUp(() => adapter = StubAdapter((_) => jsonResponse(200, {})));
 
-  Future<void> pump(WidgetTester tester, {bool expired = false, Locale locale = const Locale('en')}) async {
+  Future<void> pump(
+    WidgetTester tester, {
+    bool expired = false,
+    bool faceDeclined = false,
+    Locale locale = const Locale('en'),
+  }) async {
     await pumpLocalized(
       tester,
       ProviderScope(
         overrides: appOverrides(
-          session: Session(deviceId: 'dev-1', serverUrl: base, expired: expired),
+          session: Session(deviceId: 'dev-1', serverUrl: base, expired: expired, faceDeclined: faceDeclined),
           taps: taps,
           adapter: adapter,
           store: memorySessionStore(),
@@ -85,6 +90,18 @@ void main() {
   testWidgets('a session ended by 401 explains why', (tester) async {
     await pump(tester, expired: true);
     expect(find.text('Your session ended. Log in again.'), findsOneWidget);
+  });
+
+  testWidgets('after Not now on face check: "Ask HR about face check."', (tester) async {
+    await pump(tester, faceDeclined: true);
+    expect(find.text('Ask HR about face check.'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('after Not now on face check, in Arabic', (tester) async {
+    await pump(tester, faceDeclined: true, locale: const Locale('ar'));
+    expect(find.text('اسأل قسم الموارد البشرية عن التحقق من الوجه.'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('wrong PIN shows the server message', (tester) async {

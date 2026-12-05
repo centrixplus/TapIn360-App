@@ -13,16 +13,21 @@ import 'photo_compressor.dart';
 ///
 /// Accurate mode: ML Kit only guarantees the head yaw (Euler Y) there.
 /// Landmarks on: the rule needs the eyes, nose base and mouth. Classification
-/// (eyes open) stays off: glasses, glare and low light make it unreliable, and
-/// a wrong "eyes closed" would block the person's attendance.
+/// (eyes open) only with [eyes], for the face check blink (face check §4):
+/// glasses, glare and low light make it unreliable, so the photo rule never
+/// uses it and the check-in camera unlocks its shutter when no blink is seen.
 class MlKitFaceFinder implements FaceFinder {
-  final FaceDetector _detector = FaceDetector(
-    options: FaceDetectorOptions(
-      performanceMode: FaceDetectorMode.accurate,
-      enableLandmarks: true,
-      minFaceSize: detectorMinFaceWidth,
-    ),
-  );
+  MlKitFaceFinder({bool eyes = false})
+    : _detector = FaceDetector(
+        options: FaceDetectorOptions(
+          performanceMode: FaceDetectorMode.accurate,
+          enableLandmarks: true,
+          enableClassification: eyes,
+          minFaceSize: detectorMinFaceWidth,
+        ),
+      );
+
+  final FaceDetector _detector;
 
   @override
   Future<FaceScan> scanPhoto(Uint8List jpeg, {required String scratchPath}) async {
@@ -74,6 +79,8 @@ class MlKitFaceFinder implements FaceFinder {
         yaw: face.headEulerAngleY,
         roll: face.headEulerAngleZ,
         pitch: face.headEulerAngleX,
+        leftEyeOpen: face.leftEyeOpenProbability,
+        rightEyeOpen: face.rightEyeOpenProbability,
         landmarks: {
           for (final MapEntry(key: kind, value: type) in _landmarks.entries)
             if (face.landmarks[type] case final mark?)

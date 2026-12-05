@@ -92,6 +92,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                 ),
               ),
               if (session.expired) NoticeCard(kind: NoticeKind.warning, title: 'login.expired'.tr()),
+              if (session.faceDeclined) NoticeCard(kind: NoticeKind.info, title: 'face.ask_hr'.tr()),
               Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [

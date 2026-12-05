@@ -56,5 +56,10 @@ void main() {
       expect(isInsecureServerUrl('http://localhost.evil.com/nfc/api/v1'), isTrue);
       expect(isInsecureServerUrl('HTTP://erp.client.com'), isTrue);
     });
+
+    test('store and test builds without TAPIN_TEST_CLEARTEXT_HOST add no host', () {
+      expect(testCleartextHost, isEmpty);
+      expect(isInsecureServerUrl('http://192.168.21.31:8061/c/centrix-test/nfc/api/v1'), isTrue);
+    });
   });
 }

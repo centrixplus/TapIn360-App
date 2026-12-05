@@ -19,6 +19,8 @@ class TapRecord {
     this.resultTime,
     this.serverErrors = 0,
     this.firstServerErrorAt,
+    this.triesLeft,
+    this.faceReview = false,
   });
 
   /// A new tap, stored before the first send.
@@ -65,6 +67,13 @@ class TapRecord {
   /// Site and attendance time from the server's `200` answer.
   final String? resultSite;
   final DateTime? resultTime;
+
+  /// A `face_mismatch` refusal: tries the server still refuses before the next mismatch is saved
+  /// for HR review (0 = the next one is). Null for every other answer (face check §3.4).
+  final int? triesLeft;
+
+  /// Sent, but the face did not match: saved for HR review (face check §3.4).
+  final bool faceReview;
 
   String get cardUid => request['card_uid'] as String? ?? '';
   PunchAction? get action => PunchAction.parse(request['action']);

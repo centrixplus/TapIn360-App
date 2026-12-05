@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/api_models.dart';
 import '../api/api_outcome.dart';
 import '../api/attendance_api.dart';
+import '../api/error_codes.dart';
 import '../directory/company.dart';
 import '../queue/punch_queue.dart';
 import '../queue/tap_store.dart';
@@ -60,6 +62,7 @@ class SessionController extends StateNotifier<Session> {
         photoRequired: value.photoRequired,
         checkinMethod: value.checkinMethod,
         sites: value.sites,
+        faceCheck: value.faceCheck,
       );
       await _storage.saveSwitchedOff(false);
       // Waiting taps of someone else must never be sent with this token.
@@ -71,6 +74,7 @@ class SessionController extends StateNotifier<Session> {
         photoRequired: value.photoRequired,
         checkinMethod: value.checkinMethod,
         sites: value.sites,
+        faceCheck: value.faceCheck,
       );
       _queue.resume();
       unawaited(_queue.flush());
@@ -90,6 +94,7 @@ class SessionController extends StateNotifier<Session> {
       photoRequired: status.photoRequired,
       checkinMethod: status.checkinMethod,
       sites: status.sites,
+      faceCheck: status.faceCheck,
     );
     await _storage.saveEmployee(
       employee: status.employee,
@@ -97,6 +102,7 @@ class SessionController extends StateNotifier<Session> {
       photoRequired: status.photoRequired,
       checkinMethod: status.checkinMethod,
       sites: status.sites,
+      faceCheck: status.faceCheck,
     );
     if (wasOff) {
       await _storage.saveSwitchedOff(false);
@@ -105,6 +111,58 @@ class SessionController extends StateNotifier<Session> {
         unawaited(_queue.flush());
       }
     }
+  }
+
+  /// `POST /face/register` with the two photos of the guided registration (face check §4.1).
+  /// Success, or `409 already_registered` (an earlier reply was lost): the face is registered
+  /// (stored at once, so a restart does not ask again). `409 face_check_off`: no face check for
+  /// this employee any more. A 401 ends the session and a 403 `access_switched_off` blocks it, as
+  /// for punches; the registration screen shows every other answer.
+  Future<ApiOutcome<bool>> registerFace(List<Uint8List> photos, {String? localIp}) async {
+    final device = await _device();
+    final outcome = await _api.registerFace(
+      photos: photos,
+      appVersion: device.appVersion,
+      hardwareId: device.hardwareId,
+      localIp: localIp,
+    );
+    switch (outcome) {
+      case ApiOk() || ApiRejected(code: ErrorCodes.alreadyRegistered) when state.isLoggedIn:
+        const registered = FaceCheck(isRequired: true, isRegistered: true);
+        state = state.withFaceCheck(registered);
+        await _storage.saveFaceCheck(registered);
+      case ApiRejected(code: ErrorCodes.faceCheckOff) when state.isLoggedIn:
+        state = state.withFaceCheck(FaceCheck.off);
+        await _storage.saveFaceCheck(FaceCheck.off);
+      case ApiRejected(isUnauthorized: true):
+        await expire();
+      case ApiRejected(isSwitchedOff: true):
+        await switchOff();
+      default:
+        break;
+    }
+    return outcome;
+  }
+
+  /// A punch was answered `face_registration_required` and `/status` could not confirm it:
+  /// the punch answer is enough to open the registration flow (face check §4.2). Face check
+  /// needs the photo.
+  Future<void> needFaceRegistration() async {
+    if (!state.isLoggedIn) return;
+    const required = FaceCheck(isRequired: true);
+    state = state.withFaceCheck(required, photoRequired: true);
+    await _storage.saveFaceCheck(required, photoRequired: true);
+  }
+
+  /// Face check consent → **Not now** (face check §4.1): logs out without the discard question.
+  /// Waiting taps are this employee's: they are kept and sent after the next login (another
+  /// employee's login closes them, as always).
+  Future<void> declineFaceCheck() async {
+    _queue.pause();
+    if (state.isLoggedIn) state = state.beginLogout();
+    if (state.token != null) await _api.logout();
+    await _storage.clearLogin();
+    state = state.loggedOut(expired: false, faceDeclined: true);
   }
 
   /// `403 access_switched_off` on a tap or `/status`: TapIn360 switched this

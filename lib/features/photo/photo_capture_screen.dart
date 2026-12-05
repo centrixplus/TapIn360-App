@@ -5,6 +5,7 @@ import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
 
 import '../../app/tokens.dart';
+import '../../core/face/face_liveness.dart';
 import '../../core/photo/camera_session.dart';
 import '../../core/photo/face_finder.dart';
 import '../../core/photo/face_quality.dart';
@@ -12,7 +13,7 @@ import '../../core/photo/photo_processor.dart';
 import '../../core/photo/punch_photo.dart';
 import '../common/tapin_widgets.dart';
 
-enum _Phase { opening, countdown, checking, failed, unavailable }
+enum _Phase { opening, countdown, blink, checking, failed, unavailable }
 
 /// Full-screen front camera for the tap photo (spec §15.3): 3 s countdown
 /// with automatic capture plus a shutter button, on-device face check
@@ -30,6 +31,9 @@ class PhotoCaptureScreen extends StatefulWidget {
     this.onOpenSettings,
     this.countdownSeconds = 3,
     this.cardReadAt,
+    this.waitForBlink = false,
+    this.blinkFallback = const Duration(seconds: 10),
+    this.faceRule = true,
   });
 
   final CameraSession camera;
@@ -43,6 +47,17 @@ class PhotoCaptureScreen extends StatefulWidget {
   /// When the card was read ("Card read at 08:02").
   final DateTime? cardReadAt;
 
+  /// Face check (face check §4.2): no countdown; the photo is taken once the person blinks
+  /// with a good face in view. Without a blink for [blinkFallback] (glasses or glare can hide
+  /// the eyes from the detector) the shutter unlocks and takes the photo without one, so
+  /// nobody is stuck at the door; the server matches the face either way.
+  final bool waitForBlink;
+  final Duration blinkFallback;
+
+  /// False for an employee exempt from face check (a face covering): no face rule and no live
+  /// hints; the countdown or the shutter takes the photo with however many faces are found.
+  final bool faceRule;
+
   @override
   State<PhotoCaptureScreen> createState() => _PhotoCaptureScreenState();
 }
@@ -51,7 +66,7 @@ class _PhotoCaptureScreenState extends State<PhotoCaptureScreen> with WidgetsBin
   /// One live frame at most every [_frameGap] (plus the scan itself).
   static const _frameGap = Duration(milliseconds: 300);
 
-  late final _processor = PhotoProcessor(faces: widget.faceFinder, encode: widget.encode);
+  late final _processor = PhotoProcessor(faces: widget.faceFinder, encode: widget.encode, faceRule: widget.faceRule);
   _Phase _phase = _Phase.opening;
   int _remaining = 0;
   Timer? _timer;
@@ -64,6 +79,10 @@ class _PhotoCaptureScreenState extends State<PhotoCaptureScreen> with WidgetsBin
   CameraProblem? _cameraProblem;
   bool _closedByPause = false;
   bool _done = false;
+  final _blink = BlinkDetector();
+  int _lostFrames = 0;
+  Timer? _fallbackTimer;
+  bool _shutterUnlocked = false;
 
   @override
   void initState() {
@@ -77,6 +96,7 @@ class _PhotoCaptureScreenState extends State<PhotoCaptureScreen> with WidgetsBin
     WidgetsBinding.instance.removeObserver(this);
     _timer?.cancel();
     _frameCooldown?.cancel();
+    _fallbackTimer?.cancel();
     unawaited(widget.camera.close());
     unawaited(widget.faceFinder.close());
     super.dispose();
@@ -86,6 +106,7 @@ class _PhotoCaptureScreenState extends State<PhotoCaptureScreen> with WidgetsBin
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.paused && !_closedByPause) {
       _timer?.cancel();
+      _fallbackTimer?.cancel();
       _closedByPause = true;
       unawaited(widget.camera.close());
     } else if (state == AppLifecycleState.resumed && _closedByPause) {
@@ -111,6 +132,16 @@ class _PhotoCaptureScreenState extends State<PhotoCaptureScreen> with WidgetsBin
   }
 
   void _startCountdown() {
+    if (widget.waitForBlink) {
+      unawaited(_waitForBlink());
+      return;
+    }
+    _countDown();
+    if (widget.faceRule) unawaited(_startGuidance());
+  }
+
+  /// The 3 s countdown with automatic capture.
+  void _countDown() {
     _timer?.cancel();
     setState(() {
       _phase = _Phase.countdown;
@@ -126,33 +157,79 @@ class _PhotoCaptureScreenState extends State<PhotoCaptureScreen> with WidgetsBin
         setState(() => _remaining--);
       }
     });
-    unawaited(_startGuidance());
   }
 
-  Future<void> _startGuidance() async {
+  /// Face check: live frames wait for a blink; the shutter unlocks after
+  /// [PhotoCaptureScreen.blinkFallback]. A camera without live frames cannot see a blink: it
+  /// counts down as without face check.
+  Future<void> _waitForBlink() async {
+    _timer?.cancel();
+    _fallbackTimer?.cancel();
+    _blink.reset();
+    _lostFrames = 0;
+    setState(() {
+      _phase = _Phase.blink;
+      _message = null;
+      _live = null;
+    });
+    if (!_shutterUnlocked) {
+      _fallbackTimer = Timer(widget.blinkFallback, () {
+        if (mounted) setState(() => _shutterUnlocked = true);
+      });
+    }
+    final streaming = await _startGuidance();
+    if (!streaming && mounted && _phase == _Phase.blink) _countDown();
+  }
+
+  Future<bool> _startGuidance() async {
     try {
-      await widget.camera.startFrames(_onFrame);
+      return await widget.camera.startFrames(_onFrame);
     } catch (_) {
       // No live guidance on this phone; the photo is still checked.
+      return false;
     }
   }
 
   void _onFrame(PreviewFrame frame) {
-    if (_frameBusy || _phase != _Phase.countdown || !mounted) return;
+    if (_frameBusy || (_phase != _Phase.countdown && _phase != _Phase.blink) || !mounted) return;
     _frameBusy = true;
     unawaited(_checkFrame(frame));
   }
 
   Future<void> _checkFrame(PreviewFrame frame) async {
     try {
-      final quality = (await widget.faceFinder.scanFrame(frame)).quality;
-      if (mounted && _phase == _Phase.countdown && quality != _live) setState(() => _live = quality);
+      final scan = await widget.faceFinder.scanFrame(frame);
+      final quality = scan.quality;
+      if (mounted && _phase == _Phase.blink && _blinkSeen(scan, quality)) {
+        unawaited(_capture(blinked: true));
+      } else if (mounted && (_phase == _Phase.countdown || _phase == _Phase.blink) && quality != _live) {
+        setState(() => _live = quality);
+      }
     } catch (_) {
       // Guidance only: the photo check decides.
     } finally {
       _frameCooldown?.cancel();
-      if (mounted) _frameCooldown = Timer(_frameGap, () => _frameBusy = false);
+      if (mounted) {
+        if (widget.waitForBlink) {
+          _frameBusy = false; // a blink lasts 100–400 ms: every frame the detector can take
+        } else {
+          _frameCooldown = Timer(_frameGap, () => _frameBusy = false);
+        }
+      }
     }
+  }
+
+  /// Face check: true once the person blinked and the face is good (the photo itself must
+  /// still pass the photo rule). Losing the face for [lostFaceFrames] frames starts the blink
+  /// over.
+  bool _blinkSeen(FaceScan scan, FaceQuality quality) {
+    if (quality == FaceQuality.noFace || quality == FaceQuality.tooManyFaces) {
+      if (++_lostFrames >= lostFaceFrames) _blink.reset();
+      return false;
+    }
+    _lostFrames = 0;
+    _blink.add(mainFace(scan.faces)!);
+    return _blink.blinked && quality == FaceQuality.ok;
   }
 
   Future<void> _stopGuidance() async {
@@ -163,9 +240,11 @@ class _PhotoCaptureScreenState extends State<PhotoCaptureScreen> with WidgetsBin
     }
   }
 
-  Future<void> _capture() async {
+  /// [blinked]: taken because the person blinked (face check); sent as `face.blink`.
+  Future<void> _capture({bool blinked = false}) async {
     if (_phase == _Phase.checking || _done) return;
     _timer?.cancel();
+    _fallbackTimer?.cancel();
     setState(() {
       _phase = _Phase.checking;
       _live = null;
@@ -183,20 +262,11 @@ class _PhotoCaptureScreenState extends State<PhotoCaptureScreen> with WidgetsBin
     if (!mounted) return;
     switch (result) {
       case PhotoAccepted(:final photo):
-        _finish(photo);
+        _finish(blinked ? photo.withBlink() : photo);
       case PhotoRejected(:final problem):
-        _fail(_problemText(problem));
+        _fail(photoProblemText(problem));
     }
   }
-
-  String _problemText(PhotoProblem problem) => switch (problem) {
-    PhotoProblem.noFace => 'photo.no_face'.tr(),
-    PhotoProblem.tooManyFaces => 'photo.many_faces'.tr(),
-    PhotoProblem.notWhole => 'photo.whole_face'.tr(),
-    PhotoProblem.tooFar => 'photo.move_closer'.tr(),
-    PhotoProblem.notFacing => 'photo.face_camera'.tr(),
-    PhotoProblem.checkFailed => 'photo.check_failed'.tr(),
-  };
 
   void _fail(String message) {
     if (!mounted) return;
@@ -257,10 +327,14 @@ class _PhotoCaptureScreenState extends State<PhotoCaptureScreen> with WidgetsBin
                       child: Stack(
                         fit: StackFit.expand,
                         children: [
-                          if (showPreview) _CoverPreview(child: widget.camera.preview()),
+                          if (showPreview) CameraCoverPreview(child: widget.camera.preview()),
                           if (showPreview)
                             IgnorePointer(
-                              child: _FaceGuide(good: _phase == _Phase.countdown && _live == FaceQuality.ok),
+                              child: FaceOval(
+                                good:
+                                    (_phase == _Phase.countdown || _phase == _Phase.blink) &&
+                                    _live == FaceQuality.ok,
+                              ),
                             ),
                           if (showPreview)
                             Positioned(
@@ -318,7 +392,14 @@ class _PhotoCaptureScreenState extends State<PhotoCaptureScreen> with WidgetsBin
     );
   }
 
-  bool get _canShoot => _phase == _Phase.countdown || _phase == _Phase.failed;
+  /// Face check: the shutter stays locked while waiting for a blink, until
+  /// [PhotoCaptureScreen.blinkFallback] has passed.
+  bool get _canShoot => switch (_phase) {
+    _Phase.countdown => true,
+    _Phase.blink => _shutterUnlocked,
+    _Phase.failed => !widget.waitForBlink || _shutterUnlocked,
+    _ => false,
+  };
 
   Widget _chip() {
     return switch (_phase) {
@@ -338,18 +419,25 @@ class _PhotoCaptureScreenState extends State<PhotoCaptureScreen> with WidgetsBin
     };
   }
 
-  /// Countdown chip: the instruction until a frame is checked, then what to
-  /// fix, or "Hold still" once the face is good.
+  /// Live chip: the instruction until a frame is checked, then what to fix, or "Hold still"
+  /// once the face is good (face check: "Blink to take the photo", or once the shutter unlocked
+  /// without a blink, "No blink seen. Press the button…").
   Widget _liveChip() {
     final live = _live;
+    final blinking = _phase == _Phase.blink;
+    final blinkHint = _shutterUnlocked ? 'face.no_blink_hint'.tr() : 'face.blink_hint'.tr();
     if (live == null) {
-      return Pill(text: 'photo.face_chip'.tr(), icon: Icons.face_rounded, foreground: TapInColors.ink);
+      return Pill(
+        text: blinking ? blinkHint : 'photo.face_chip'.tr(),
+        icon: blinking ? Icons.visibility_rounded : Icons.face_rounded,
+        foreground: TapInColors.ink,
+      );
     }
     final problem = PhotoProblem.of(live);
     if (problem == null) {
       return Pill(
         key: const Key('photo.live_ok'),
-        text: 'photo.face_ok'.tr(),
+        text: blinking ? blinkHint : 'photo.face_ok'.tr(),
         icon: Icons.check_circle_rounded,
         foreground: TapInColors.ink,
         iconColor: TapInColors.successStrong,
@@ -357,7 +445,7 @@ class _PhotoCaptureScreenState extends State<PhotoCaptureScreen> with WidgetsBin
     }
     return Pill(
       key: const Key('photo.live_hint'),
-      text: _problemText(problem),
+      text: photoProblemText(problem),
       icon: Icons.info_outline_rounded,
       foreground: TapInColors.ink,
       iconColor: TapInColors.warning,
@@ -379,6 +467,15 @@ class _PhotoCaptureScreenState extends State<PhotoCaptureScreen> with WidgetsBin
               const TextStyle(fontSize: 36, fontWeight: FontWeight.w600, color: TapInColors.ink),
             ),
           ),
+        );
+      case _Phase.blink:
+        return Container(
+          key: const Key('photo.blink_wait'),
+          width: 72,
+          height: 72,
+          decoration: const BoxDecoration(color: TapInColors.surfaceRaised, shape: BoxShape.circle),
+          alignment: Alignment.center,
+          child: const Icon(Icons.visibility_rounded, size: 36, color: TapInColors.ink),
         );
       case _Phase.checking:
         return const SizedBox.square(
@@ -428,8 +525,8 @@ class _PhotoCaptureScreenState extends State<PhotoCaptureScreen> with WidgetsBin
 }
 
 /// Fills the well with the preview (cropped, not stretched).
-class _CoverPreview extends StatelessWidget {
-  const _CoverPreview({required this.child});
+class CameraCoverPreview extends StatelessWidget {
+  const CameraCoverPreview({super.key, required this.child});
 
   final Widget child;
 
@@ -483,9 +580,9 @@ class _Shutter extends StatelessWidget {
 }
 
 /// Oval outline where the face should be (220 × 290): white, green while the
-/// live check finds a good face.
-class _FaceGuide extends StatelessWidget {
-  const _FaceGuide({required this.good});
+/// live check finds a good face. Shared with the face check registration camera.
+class FaceOval extends StatelessWidget {
+  const FaceOval({super.key, required this.good});
 
   final bool good;
 
@@ -506,3 +603,13 @@ class _FaceGuide extends StatelessWidget {
     );
   }
 }
+
+/// What to fix, for a photo or live-frame verdict.
+String photoProblemText(PhotoProblem problem) => switch (problem) {
+  PhotoProblem.noFace => 'photo.no_face'.tr(),
+  PhotoProblem.tooManyFaces => 'photo.many_faces'.tr(),
+  PhotoProblem.notWhole => 'photo.whole_face'.tr(),
+  PhotoProblem.tooFar => 'photo.move_closer'.tr(),
+  PhotoProblem.notFacing => 'photo.face_camera'.tr(),
+  PhotoProblem.checkFailed => 'photo.check_failed'.tr(),
+};

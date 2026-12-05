@@ -70,12 +70,16 @@ class SlowPruneStore implements TapStore {
     required String message,
     String? site,
     DateTime? time,
-  }) => inner.markSent(clientUuid, result: result, message: message, site: site, time: time);
+    bool faceReview = false,
+  }) => inner.markSent(clientUuid, result: result, message: message, site: site, time: time, faceReview: faceReview);
   @override
   Future<TapRecord?> lastSent() => inner.lastSent();
   @override
-  Future<void> markRejected(String clientUuid, {required String code, required String message}) =>
-      inner.markRejected(clientUuid, code: code, message: message);
+  Future<void> markRejected(String clientUuid, {required String code, required String message, int? triesLeft}) =>
+      inner.markRejected(clientUuid, code: code, message: message, triesLeft: triesLeft);
+  @override
+  Future<void> requeue(String clientUuid, {required Map<String, Object?> request}) =>
+      inner.requeue(clientUuid, request: request);
   @override
   Future<void> recordFailedAttempt(
     String clientUuid, {
@@ -408,5 +412,23 @@ void main() {
       await tries('old', 20, const Duration(minutes: 1), serverError);
       expect((await store.byUuid('old'))!.status, TapStatus.waiting);
     });
+  });
+
+  test('face check: face_review of a 200 and tries_left of a face_mismatch reach the store', () async {
+    await store.insert(waitingTap(uuid: 'a'));
+    await store.insert(waitingTap(uuid: 'b'));
+    sender.answers['a'] = [
+      const ApiRejected(
+        status: 422,
+        code: 'face_mismatch',
+        message: "Your face doesn't match.",
+        details: {'code': 'face_mismatch', 'message': "Your face doesn't match.", 'tries_left': 1},
+      ),
+    ];
+    sender.answers['b'] = [const ApiOk(PunchResult(result: 'check_in', message: 'Checked in', faceReview: true))];
+    await queue.flush();
+    final a = (await store.byUuid('a'))!;
+    expect((a.status, a.resultCode, a.triesLeft), (TapStatus.rejected, 'face_mismatch', 1));
+    expect((await store.byUuid('b'))!.faceReview, isTrue);
   });
 }

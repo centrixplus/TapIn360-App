@@ -126,4 +126,44 @@ void main() {
     expect(session.serverUrl, isNull);
     expect(session.deviceId, isNotEmpty);
   });
+
+  group('face check (face check §3.7)', () {
+    const employee = Employee(id: 17, name: 'Ahmed Ali');
+    const required = FaceCheck(isRequired: true);
+
+    test('saved with the login and the status, and by saveFaceCheck; cleared on logout', () async {
+      await store.load();
+      await store.saveLogin(token: 't', employee: employee, punchMode: PunchMode.auto, faceCheck: required);
+      expect((await store.load()).faceCheck, required);
+      await store.saveEmployee(employee: employee, punchMode: PunchMode.auto);
+      expect((await store.load()).faceCheck, FaceCheck.off);
+      await store.saveFaceCheck(const FaceCheck(isRequired: true, isRegistered: true), photoRequired: true);
+      final loaded = await store.load();
+      expect(loaded.faceCheck, const FaceCheck(isRequired: true, isRegistered: true));
+      expect(loaded.photoRequired, isTrue);
+      await store.clearLogin();
+      expect((await store.load()).faceCheck, FaceCheck.off);
+    });
+
+    test('exempt is kept across restarts', () async {
+      await store.load();
+      const exempt = FaceCheck(isExempt: true);
+      await store.saveLogin(token: 't', employee: employee, punchMode: PunchMode.auto, faceCheck: exempt);
+      expect((await store.load()).faceCheck, exempt);
+      await store.saveEmployee(employee: employee, punchMode: PunchMode.auto, faceCheck: exempt);
+      expect((await store.load()).faceCheck, exempt);
+    });
+
+    test('nothing stored (the app before face check) or corrupt JSON → off, the rest is kept', () async {
+      await store.load();
+      await store.saveLogin(token: 't', employee: employee, punchMode: PunchMode.manual);
+      kv.values.remove('face_check');
+      expect((await store.load()).faceCheck, FaceCheck.off);
+      kv.values['face_check'] = '{not json';
+      final session = await store.load();
+      expect(session.faceCheck, FaceCheck.off);
+      expect(session.token, 't');
+      expect(session.punchMode, PunchMode.manual);
+    });
+  });
 }

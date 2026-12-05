@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../app/tokens.dart';
+import '../../core/api/error_codes.dart';
 import '../../core/tap/tap_outcome.dart';
 import '../common/tapin_widgets.dart';
 
@@ -15,11 +16,16 @@ class ResultOverlay extends StatefulWidget {
     super.key,
     required this.outcome,
     required this.onClose,
+    this.onRetry,
     this.duration = const Duration(seconds: 4),
   });
 
   final TapOutcome outcome;
   final VoidCallback onClose;
+
+  /// Face check `face_mismatch` (face check §4.2): **Try again** opens the camera for the same
+  /// tap. The screen then stays until a button is pressed.
+  final VoidCallback? onRetry;
   final Duration duration;
 
   @override
@@ -32,8 +38,9 @@ class _ResultOverlayState extends State<ResultOverlay> {
   @override
   void initState() {
     super.initState();
-    _timer = Timer(widget.duration, widget.onClose);
-    if (widget.outcome is TapSent) {
+    if (widget.onRetry == null) _timer = Timer(widget.duration, widget.onClose);
+    final outcome = widget.outcome;
+    if (outcome is TapSent && !outcome.faceReview) {
       HapticFeedback.mediumImpact();
     } else {
       HapticFeedback.vibrate();
@@ -112,17 +119,31 @@ class _ResultOverlayState extends State<ResultOverlay> {
                   ),
                 ),
                 const SizedBox(height: 20),
-                FilledButton(
-                  key: const Key('result.done'),
-                  onPressed: widget.onClose,
-                  child: Text('result.done'.tr()),
-                ),
-                const SizedBox(height: 10),
-                Text(
-                  'result.closes'.tr(),
-                  textAlign: TextAlign.center,
-                  style: TapInText.bodySmall(arabic: arabic),
-                ),
+                if (widget.onRetry != null) ...[
+                  FilledButton(
+                    key: const Key('result.retry'),
+                    onPressed: widget.onRetry,
+                    child: Text('common.try_again'.tr()),
+                  ),
+                  const SizedBox(height: 10),
+                  OutlinedButton(
+                    key: const Key('result.done'),
+                    onPressed: widget.onClose,
+                    child: Text('result.done'.tr()),
+                  ),
+                ] else ...[
+                  FilledButton(
+                    key: const Key('result.done'),
+                    onPressed: widget.onClose,
+                    child: Text('result.done'.tr()),
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    'result.closes'.tr(),
+                    textAlign: TextAlign.center,
+                    style: TapInText.bodySmall(arabic: arabic),
+                  ),
+                ],
               ],
             ),
           ),
@@ -212,6 +233,7 @@ const _reasons = {
   'access_switched_off',
   'card_required',
   'no_sites',
+  'face_mismatch',
 };
 
 _Look _lookOf(BuildContext context, TapOutcome outcome) {
@@ -227,26 +249,41 @@ _Look _lookOf(BuildContext context, TapOutcome outcome) {
       :final tappedAt,
       :final photoTaken,
       :final byButton,
+      :final faceReview,
     ):
       final when = hm(time ?? tappedAt);
+      final title = switch (result) {
+        'check_in' => 'result.checked_in'.tr(),
+        'check_out' => 'result.checked_out'.tr(),
+        _ => 'result.recorded'.tr(),
+      };
+      final place = _Row(_RowKind.ok, byButton ? 'result.row_location'.tr() : 'result.row_in_range'.tr());
+      if (faceReview) {
+        // Face check §3.4: recorded, but saved for HR review; the server's message says so.
+        return _Look(
+          circle: TapInColors.warningTint,
+          icon: Icons.report_problem_rounded,
+          iconColor: TapInColors.warning,
+          title: title,
+          titleColor: TapInColors.warning,
+          message: message.isNotEmpty ? message : when,
+          rows: [place, _Row(_RowKind.wait, 'result.row_face_review'.tr())],
+        );
+      }
       return _Look(
         circle: TapInColors.success,
         icon: Icons.check_rounded,
         iconColor: TapInColors.ink,
-        title: switch (result) {
-          'check_in' => 'result.checked_in'.tr(),
-          'check_out' => 'result.checked_out'.tr(),
-          _ => 'result.recorded'.tr(),
-        },
+        title: title,
         message: site != null
             ? 'result.time_site'.tr(namedArgs: {'time': when, 'site': site})
             : (message.isNotEmpty ? message : when),
         rows: [
-          _Row(_RowKind.ok, byButton ? 'result.row_location'.tr() : 'result.row_in_range'.tr()),
+          place,
           if (photoTaken) _Row(_RowKind.ok, 'result.row_photo'.tr()),
         ],
       );
-    case TapRejected(:final code, :final message):
+    case TapRejected(:final code, :final message, :final triesLeft):
       return _Look(
         circle: rejected.$1,
         icon: rejected.$2,
@@ -254,7 +291,11 @@ _Look _lookOf(BuildContext context, TapOutcome outcome) {
         title: 'result.rejected'.tr(),
         titleColor: TapInColors.danger,
         message: message.isNotEmpty ? message : 'result.rejected_code'.tr(namedArgs: {'code': code}),
-        rows: [if (_reasons.contains(code)) _Row(_RowKind.bad, 'result.reason.$code'.tr())],
+        rows: [
+          if (_reasons.contains(code)) _Row(_RowKind.bad, 'result.reason.$code'.tr()),
+          // Face check §3.4: the next failure is saved and sent to HR for review.
+          if (code == ErrorCodes.faceMismatch && triesLeft == 0) _Row(_RowKind.wait, 'face.last_try'.tr()),
+        ],
       );
     case TapNoGps():
       return _Look(

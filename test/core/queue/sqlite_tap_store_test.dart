@@ -255,4 +255,81 @@ void main() {
     expect(events, 2);
     await sub.cancel();
   });
+
+  group('face check (database v4)', () {
+    test('a face_mismatch refusal keeps tries_left; a sent tap keeps face_review', () async {
+      await store.insert(waitingTap(uuid: 'a'));
+      await store.insert(waitingTap(uuid: 'b'));
+      await store.markRejected('a', code: 'face_mismatch', message: "Your face doesn't match.", triesLeft: 0);
+      await store.markSent('b', result: 'check_in', message: 'ok', faceReview: true);
+      final a = (await store.byUuid('a'))!;
+      expect((a.status, a.resultCode, a.triesLeft, a.faceReview), (TapStatus.rejected, 'face_mismatch', 0, false));
+      final b = (await store.byUuid('b'))!;
+      expect((b.status, b.triesLeft, b.faceReview), (TapStatus.sent, null, true));
+    });
+
+    test('every other answer: no tries_left, no face_review', () async {
+      await store.insert(waitingTap(uuid: 'a'));
+      await store.insert(waitingTap(uuid: 'b'));
+      await store.markRejected('a', code: 'too_soon', message: 'no');
+      await store.markSent('b', result: 'check_in', message: 'ok');
+      expect((await store.byUuid('a'))!.triesLeft, isNull);
+      expect((await store.byUuid('b'))!.faceReview, isFalse);
+    });
+
+    test('requeue: the refused tap waits again with its new photo, in its old place', () async {
+      await store.insert(waitingTap(uuid: 'a'));
+      await store.markRejected('a', code: 'face_mismatch', message: 'no', triesLeft: 1);
+      await store.insert(waitingTap(uuid: 'b'));
+      final newPhoto = {'mime': 'image/jpeg', 'data': 'AAAA', 'taken_at': '2026-11-29T09:00:00+03:00', 'faces': 1};
+      final request = {...(await store.byUuid('a'))!.request, 'photo': newPhoto, 'face': {'blink': true}};
+      await store.requeue('a', request: request);
+      final a = (await store.byUuid('a'))!;
+      expect(a.status, TapStatus.waiting);
+      expect((a.resultCode, a.resultMessage, a.triesLeft), (null, null, null));
+      expect(a.request['photo'], newPhoto);
+      expect(a.request['face'], {'blink': true});
+      expect((await store.oldestWaiting())!.clientUuid, 'a', reason: 'it keeps its place before b');
+      expect(await store.waitingCount(), 2);
+      expect(await store.recent(), hasLength(2), reason: 'no second row for the same tap');
+    });
+
+    test('a version 3 database gets the face columns; its waiting punches get "face": {"blink": false}', () async {
+      final dir = await Directory.systemTemp.createTemp('taps');
+      final path = '${dir.path}/v3.db';
+      final v3 = await databaseFactoryFfi.openDatabase(
+        path,
+        options: OpenDatabaseOptions(
+          version: 3,
+          onCreate: (db, _) => db.execute(
+            'CREATE TABLE taps (id INTEGER PRIMARY KEY AUTOINCREMENT, client_uuid TEXT NOT NULL UNIQUE, '
+            'request TEXT NOT NULL, status TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, last_error TEXT, '
+            'created_at TEXT NOT NULL, result_code TEXT, result_message TEXT, employee_id INTEGER, '
+            'result_site TEXT, result_time TEXT, server_errors INTEGER NOT NULL DEFAULT 0, '
+            'first_server_error_at TEXT)',
+          ),
+        ),
+      );
+      Future<int> row(String uuid, String status) => v3.insert('taps', {
+        'client_uuid': uuid,
+        'request': '{"client_uuid":"$uuid","card_uid":"04","action":"auto","offline":true}',
+        'status': status,
+        'created_at': DateTime.utc(2026, 11, 28).toIso8601String(),
+      });
+      await row('old', 'waiting');
+      await row('sent', 'sent');
+      await v3.close();
+
+      final upgraded = await SqliteTapStore.open(factory: databaseFactoryFfi, path: path);
+      final old = (await upgraded.byUuid('old'))!;
+      expect(old.request['face'], {'blink': false});
+      expect(old.request['offline'], isTrue, reason: 'nothing else in the punch changes');
+      expect((old.status, old.faceReview, old.triesLeft), (TapStatus.waiting, false, null));
+      expect((await upgraded.byUuid('sent'))!.request.containsKey('face'), isFalse, reason: 'never sent again');
+      await upgraded.markRejected('old', code: 'face_mismatch', message: '', triesLeft: 1);
+      expect((await upgraded.byUuid('old'))!.triesLeft, 1);
+      await upgraded.close();
+      await dir.delete(recursive: true);
+    });
+  });
 }

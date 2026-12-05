@@ -21,7 +21,7 @@ class SqliteTapStore implements TapStore {
     final dbPath = path ?? '${await dbFactory.getDatabasesPath()}/nfc_attendance.db';
     final db = await dbFactory.openDatabase(
       dbPath,
-      options: OpenDatabaseOptions(version: 3, onCreate: _create, onUpgrade: _upgrade),
+      options: OpenDatabaseOptions(version: 4, onCreate: _create, onUpgrade: _upgrade),
     );
     return SqliteTapStore._(db);
   }
@@ -42,13 +42,19 @@ class SqliteTapStore implements TapStore {
         result_site TEXT,
         result_time TEXT,
         server_errors INTEGER NOT NULL DEFAULT 0,
-        first_server_error_at TEXT
+        first_server_error_at TEXT,
+        tries_left INTEGER,
+        face_review INTEGER NOT NULL DEFAULT 0
       )''');
     await db.execute('CREATE INDEX taps_status_id ON $_table (status, id)');
   }
 
   /// v2 (TapIn360 design): site and server time of sent taps.
   /// v3: server-error count and first server-error time (undeliverable cap).
+  /// v4 (face check §3.4): `tries_left` and `face_review`, and every waiting punch stored by the
+  /// app before face check gets `"face": {"blink": false}`. Without it a server with face check
+  /// on would refuse the punch as `update_app` (an old app) and the tap would be lost; with it
+  /// the server matches its photo like any other offline tap (D7).
   static Future<void> _upgrade(Database db, int from, int to) async {
     if (from < 2) {
       await db.execute('ALTER TABLE $_table ADD COLUMN result_site TEXT');
@@ -57,6 +63,21 @@ class SqliteTapStore implements TapStore {
     if (from < 3) {
       await db.execute('ALTER TABLE $_table ADD COLUMN server_errors INTEGER NOT NULL DEFAULT 0');
       await db.execute('ALTER TABLE $_table ADD COLUMN first_server_error_at TEXT');
+    }
+    if (from < 4) {
+      await db.execute('ALTER TABLE $_table ADD COLUMN tries_left INTEGER');
+      await db.execute('ALTER TABLE $_table ADD COLUMN face_review INTEGER NOT NULL DEFAULT 0');
+      final rows = await db.query(
+        _table,
+        columns: ['id', 'request'],
+        where: 'status = ?',
+        whereArgs: [TapStatus.waiting.name],
+      );
+      for (final row in rows) {
+        final request = jsonDecode(row['request'] as String) as Map<String, Object?>;
+        request['face'] = {'blink': false};
+        await db.update(_table, {'request': jsonEncode(request)}, where: 'id = ?', whereArgs: [row['id']]);
+      }
     }
   }
 
@@ -118,7 +139,8 @@ class SqliteTapStore implements TapStore {
     required String message,
     String? site,
     DateTime? time,
-  }) => _finish(clientUuid, TapStatus.sent, result, message, site: site, time: time);
+    bool faceReview = false,
+  }) => _finish(clientUuid, TapStatus.sent, result, message, site: site, time: time, faceReview: faceReview);
 
   @override
   Future<TapRecord?> lastSent() async {
@@ -133,8 +155,8 @@ class SqliteTapStore implements TapStore {
   }
 
   @override
-  Future<void> markRejected(String clientUuid, {required String code, required String message}) =>
-      _finish(clientUuid, TapStatus.rejected, code, message);
+  Future<void> markRejected(String clientUuid, {required String code, required String message, int? triesLeft}) =>
+      _finish(clientUuid, TapStatus.rejected, code, message, triesLeft: triesLeft);
 
   /// Finished rows keep only the photo metadata: the bytes were for resends,
   /// and History does not show them (keeps the table small).
@@ -145,6 +167,8 @@ class SqliteTapStore implements TapStore {
     String message, {
     String? site,
     DateTime? time,
+    int? triesLeft,
+    bool faceReview = false,
   }) async {
     await _db.transaction((txn) async {
       final rows = await txn.query(
@@ -159,10 +183,38 @@ class SqliteTapStore implements TapStore {
       if (photo is Map<String, Object?>) photo.remove('data');
       await txn.rawUpdate(
         'UPDATE $_table SET status = ?, result_code = ?, result_message = ?, request = ?, '
-        'result_site = ?, result_time = ?, attempts = attempts + 1 WHERE client_uuid = ?',
-        [status.name, code, message, jsonEncode(request), site, time?.toUtc().toIso8601String(), clientUuid],
+        'result_site = ?, result_time = ?, tries_left = ?, face_review = ?, attempts = attempts + 1 '
+        'WHERE client_uuid = ?',
+        [
+          status.name,
+          code,
+          message,
+          jsonEncode(request),
+          site,
+          time?.toUtc().toIso8601String(),
+          triesLeft,
+          faceReview ? 1 : 0,
+          clientUuid,
+        ],
       );
     });
+    _changed();
+  }
+
+  @override
+  Future<void> requeue(String clientUuid, {required Map<String, Object?> request}) async {
+    await _db.update(
+      _table,
+      {
+        'status': TapStatus.waiting.name,
+        'request': jsonEncode(request),
+        'result_code': null,
+        'result_message': null,
+        'tries_left': null,
+      },
+      where: 'client_uuid = ?',
+      whereArgs: [clientUuid],
+    );
     _changed();
   }
 
@@ -273,6 +325,8 @@ class SqliteTapStore implements TapStore {
       resultTime: DateTime.tryParse(row['result_time'] as String? ?? ''),
       serverErrors: row['server_errors'] as int? ?? 0,
       firstServerErrorAt: DateTime.tryParse(row['first_server_error_at'] as String? ?? ''),
+      triesLeft: row['tries_left'] as int?,
+      faceReview: row['face_review'] == 1,
     );
   }
 }

@@ -36,6 +36,7 @@ final class TapSent extends TapOutcome {
     this.tappedAt,
     this.photoTaken = false,
     this.byButton = false,
+    this.faceReview = false,
   });
 
   /// `check_in` / `check_out`.
@@ -52,16 +53,28 @@ final class TapSent extends TapOutcome {
 
   /// Check in / Check out button: no card was read.
   final bool byButton;
+
+  /// Recorded, but the face did not match: saved for HR review (face check §3.4).
+  final bool faceReview;
 }
 
 /// 4xx: refused; never retried.
 final class TapRejected extends TapOutcome {
-  const TapRejected({required this.code, required this.message});
+  const TapRejected({required this.code, required this.message, this.clientUuid, this.triesLeft});
 
   final String code;
   final String message;
 
+  /// The refused tap (face check **Try again** sends it again).
+  final String? clientUuid;
+
+  /// `face_mismatch`: refusals left before the next mismatch is saved for HR review.
+  final int? triesLeft;
+
   bool get isUnauthorized => code == ErrorCodes.invalidToken || code == 'http_401';
+
+  /// `face_mismatch` (face check §4.2): the camera may open again for the same tap.
+  bool get canRetryFace => code == ErrorCodes.faceMismatch && clientUuid != null;
 }
 
 /// No answer / 5xx: Waiting, sent automatically later.

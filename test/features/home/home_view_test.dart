@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/intl.dart' show DateFormat;
+import 'package:nfc_attendance/app/tokens.dart';
 import 'package:nfc_attendance/core/api/api_models.dart';
 import 'package:nfc_attendance/core/location/gps_fix.dart';
 import 'package:nfc_attendance/core/location/location_gateway.dart';
@@ -8,6 +9,7 @@ import 'package:nfc_attendance/core/tap/tap_outcome.dart';
 import 'package:nfc_attendance/features/home/home_actions.dart';
 import 'package:nfc_attendance/features/home/home_state.dart';
 import 'package:nfc_attendance/features/home/home_view.dart';
+import 'package:nfc_attendance/features/result/result_overlay.dart';
 import 'package:nfc_manager/nfc_manager.dart';
 
 import '../../helpers/localized.dart';
@@ -24,6 +26,8 @@ class RecordingActions implements HomeActions {
   void cancelAction() => calls.add('cancel');
   @override
   void checkIn(PunchAction? action) => calls.add('checkIn:${action?.wire ?? 'auto'}');
+  @override
+  void retryFace() => calls.add('retryFace');
   @override
   void openHistory() => calls.add('history');
   @override
@@ -385,6 +389,112 @@ void main() {
       await pump(tester, state(result: const TapNoGps()));
       expect(find.text('No GPS signal. Move near a window and tap again.'), findsOneWidget);
       await tester.pump(const Duration(seconds: 5));
+    });
+
+    testWidgets('face_mismatch: message, reason, Try again; stays until a button is pressed', (tester) async {
+      await pump(
+        tester,
+        state(
+          result: const TapRejected(
+            code: 'face_mismatch',
+            message: "Your face doesn't match. Face the camera in good light and try again.",
+            clientUuid: 'u1',
+            triesLeft: 1,
+          ),
+        ),
+      );
+      expect(find.text('Not recorded'), findsOneWidget);
+      expect(find.text("Your face doesn't match. Face the camera in good light and try again."), findsOneWidget);
+      expect(find.text("Face doesn't match"), findsOneWidget);
+      expect(find.text("If it doesn't match again, it will be saved and sent to HR for review."), findsNothing);
+      expect(find.text('Closes by itself in 4 s'), findsNothing);
+      await tester.pump(const Duration(seconds: 10));
+      expect(actions.calls, isEmpty, reason: 'no automatic close');
+      await tester.tap(find.byKey(const Key('result.retry')));
+      await tester.tap(find.byKey(const Key('result.done')));
+      expect(actions.calls, ['retryFace', 'dismiss']);
+    });
+
+    testWidgets('face_mismatch with no tries left: the next failure goes to HR', (tester) async {
+      await pump(
+        tester,
+        state(
+          result: const TapRejected(
+            code: 'face_mismatch',
+            message: 'No face found in the photo. Face the camera and try again.',
+            clientUuid: 'u1',
+            triesLeft: 0,
+          ),
+        ),
+      );
+      expect(find.text('No face found in the photo. Face the camera and try again.'), findsOneWidget);
+      expect(find.text("If it doesn't match again, it will be saved and sent to HR for review."), findsOneWidget);
+      expect(find.byKey(const Key('result.retry')), findsOneWidget);
+    });
+
+    testWidgets('face review: recorded, warning look, the server message, "Photo sent to HR"', (tester) async {
+      const message = "Checked in at 08:59 — Head Office\nYour face didn't match: sent to HR for review.";
+      await pump(
+        tester,
+        state(
+          result: TapSent(
+            result: 'check_in',
+            message: message,
+            site: 'Head Office',
+            time: at,
+            photoTaken: true,
+            faceReview: true,
+          ),
+        ),
+      );
+      final title = find.descendant(of: find.byType(ResultOverlay), matching: find.text('Checked in'));
+      expect(tester.widget<Text>(title).style!.color, TapInColors.warning);
+      expect(find.text(message), findsOneWidget);
+      expect(find.text('Photo sent to HR for review'), findsOneWidget);
+      expect(find.text('${hm(at)} · Head Office'), findsNothing, reason: 'the server message says it all');
+      expect(find.byKey(const Key('result.retry')), findsNothing);
+      await tester.pump(const Duration(seconds: 5));
+      expect(actions.calls, ['dismiss'], reason: 'recorded: closes by itself as usual');
+    });
+
+    testWidgets('update_app (an app without face check): the plain server message', (tester) async {
+      await pump(
+        tester,
+        state(result: const TapRejected(code: 'update_app', message: 'Update the TapIn360 app to check in.')),
+      );
+      expect(find.text('Update the TapIn360 app to check in.'), findsOneWidget);
+      expect(find.byKey(const Key('result.retry')), findsNothing);
+      expect(find.text('Closes by itself in 4 s'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 5));
+    });
+
+    testWidgets('any other refusal: no Try again, closes by itself', (tester) async {
+      await pump(tester, state(result: const TapRejected(code: 'too_soon', message: 'Too soon', clientUuid: 'u1')));
+      expect(find.byKey(const Key('result.retry')), findsNothing);
+      await tester.pump(const Duration(seconds: 5));
+      expect(actions.calls, ['dismiss']);
+    });
+
+    testWidgets('face_mismatch in Arabic fits', (tester) async {
+      await pump(
+        tester,
+        state(
+          result: const TapRejected(
+            code: 'face_mismatch',
+            message: 'وجهك غير مطابق. وجّه وجهك نحو الكاميرا في إضاءة جيدة وحاول مرة أخرى.',
+            clientUuid: 'u1',
+            triesLeft: 0,
+          ),
+        ),
+        locale: const Locale('ar'),
+      );
+      expect(find.text('الوجه غير مطابق'), findsOneWidget);
+      expect(
+        find.text('إذا لم يتطابق الوجه مرة أخرى، فسيُحفظ التسجيل ويُرسل إلى الموارد البشرية للمراجعة.'),
+        findsOneWidget,
+      );
+      expect(find.text('حاول مرة أخرى'), findsOneWidget);
+      expect(tester.takeException(), isNull);
     });
   });
 

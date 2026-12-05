@@ -101,6 +101,7 @@ class PunchQueue {
             message: value.message,
             site: value.site,
             time: value.time,
+            faceReview: value.faceReview,
           );
         case ApiRejected(isUnauthorized: true):
           if (tap.isFresh) {
@@ -117,8 +118,16 @@ class PunchQueue {
           _paused = true;
           onSwitchedOff?.call();
           return;
-        case ApiRejected(:final code, :final message):
-          await _store.markRejected(tap.clientUuid, code: code, message: message);
+        case ApiRejected(:final code, :final message, :final details):
+          await _store.markRejected(
+            tap.clientUuid,
+            code: code,
+            message: message,
+            triesLeft: switch (details['tries_left']) {
+              final int left => left,
+              _ => null,
+            },
+          );
         case ApiUnreachable(:final reason, :final answered):
           final now = _now();
           await _store.recordFailedAttempt(tap.clientUuid, error: reason, serverError: answered, at: now);

@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:nfc_attendance/app/tokens.dart';
 import 'package:nfc_attendance/core/photo/camera_session.dart';
 import 'package:nfc_attendance/core/photo/face_finder.dart';
+import 'package:nfc_attendance/core/photo/face_quality.dart';
 import 'package:nfc_attendance/core/photo/punch_photo.dart';
 import 'package:nfc_attendance/features/photo/photo_capture_screen.dart';
 
@@ -21,6 +22,8 @@ void main() {
     List<FaceScan>? scans,
     Locale locale = const Locale('en'),
     bool canStream = true,
+    bool waitForBlink = false,
+    bool faceRule = true,
   }) async {
     camera = FakeCamera()..canStream = canStream;
     faces = FakeFaceFinder(scans ?? [goodScan]);
@@ -34,7 +37,13 @@ void main() {
             onPressed: () async {
               result = await Navigator.of(context).push<PunchPhoto?>(
                 MaterialPageRoute(
-                  builder: (_) => PhotoCaptureScreen(camera: camera, faceFinder: faces, encode: fakeEncode),
+                  builder: (_) => PhotoCaptureScreen(
+                    camera: camera,
+                    faceFinder: faces,
+                    encode: fakeEncode,
+                    waitForBlink: waitForBlink,
+                    faceRule: faceRule,
+                  ),
                 ),
               );
               popped = true;
@@ -295,5 +304,175 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.tap(find.text('إلغاء'));
     await tester.pumpAndSettle();
+  });
+
+  group('exempt from face check: no face rule (a face covering)', () {
+    final covered = scanOf([
+      face(
+        without: {
+          FaceLandmarkKind.noseBase,
+          FaceLandmarkKind.leftMouth,
+          FaceLandmarkKind.rightMouth,
+          FaceLandmarkKind.bottomMouth,
+        },
+      ),
+    ]);
+
+    testWidgets('no face: the 3 s countdown takes the photo all the same; faces 0', (tester) async {
+      await open(tester, scans: [noFaceScan], faceRule: false);
+      expect(find.text('3'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pumpAndSettle();
+      expect(camera.captures, 1);
+      expect(popped, isTrue);
+      expect(result!.faces, 0);
+      expect(result!.blinked, isFalse);
+    });
+
+    testWidgets('a covered face: no "whole face" hint; the shutter takes it; faces 1', (tester) async {
+      await open(tester, scans: [covered], faceRule: false);
+      await liveFrame(tester, covered);
+      expect(find.text('Show your whole face in the frame'), findsNothing);
+      expect(faces.frameCalls, 0, reason: 'no live face check');
+      await tester.tap(find.byKey(const Key('photo.shutter')));
+      await tester.pumpAndSettle();
+      expect(camera.captures, 1);
+      expect(result!.faces, 1);
+    });
+
+    testWidgets('not exempt: the same covered face is refused, as today', (tester) async {
+      await open(tester, scans: [covered]);
+      await tester.tap(find.byKey(const Key('photo.shutter')));
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('Show your whole face in the frame'), findsOneWidget);
+      expect(popped, isFalse);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+    });
+  });
+
+  group('face check: one blink takes the photo (face check §4.2)', () {
+    final eyesOpen = scanOf([face(eyes: 0.95)]);
+    final eyesClosed = scanOf([face(eyes: 0.05)]);
+
+    testWidgets('no countdown, "Blink to take the photo"; the blink takes it, marked blinked', (tester) async {
+      await open(tester, waitForBlink: true);
+      expect(find.text('Blink to take the photo'), findsOneWidget);
+      expect(find.byKey(const Key('photo.blink_wait')), findsOneWidget);
+      expect(find.text('3'), findsNothing);
+      await tester.pump(const Duration(seconds: 5));
+      expect(camera.captures, 0, reason: 'no timer takes the photo');
+      await liveFrame(tester, eyesOpen);
+      await liveFrame(tester, eyesClosed);
+      expect(camera.captures, 0);
+      await liveFrame(tester, eyesOpen);
+      await tester.pumpAndSettle();
+      expect(camera.captures, 1);
+      expect(popped, isTrue);
+      expect(result!.blinked, isTrue);
+    });
+
+    testWidgets('after the blink the photo waits for a good face', (tester) async {
+      await open(tester, waitForBlink: true);
+      await liveFrame(tester, eyesOpen);
+      await liveFrame(tester, eyesClosed);
+      await liveFrame(tester, scanOf([face(eyes: 0.95, yaw: 30)]));
+      expect(camera.captures, 0);
+      expect(find.text('Face the camera'), findsOneWidget);
+      await liveFrame(tester, eyesOpen);
+      await tester.pumpAndSettle();
+      expect(result!.blinked, isTrue);
+    });
+
+    testWidgets('a lost face (two frames) starts the blink over', (tester) async {
+      await open(tester, waitForBlink: true);
+      await liveFrame(tester, eyesOpen);
+      await liveFrame(tester, eyesClosed);
+      await liveFrame(tester, noFaceScan);
+      await liveFrame(tester, noFaceScan);
+      await liveFrame(tester, eyesOpen);
+      expect(camera.captures, 0, reason: 'eyes open again, but the blink started over');
+      await liveFrame(tester, eyesClosed);
+      await liveFrame(tester, eyesOpen);
+      await tester.pumpAndSettle();
+      expect(result!.blinked, isTrue);
+    });
+
+    testWidgets('no blink for 10 s: the shutter unlocks and takes the photo without one', (tester) async {
+      await open(tester, waitForBlink: true);
+      await tester.tap(find.byKey(const Key('photo.shutter')));
+      await tester.pump();
+      expect(camera.captures, 0, reason: 'locked while waiting for a blink');
+      await tester.pump(const Duration(seconds: 10));
+      await tester.tap(find.byKey(const Key('photo.shutter')));
+      await tester.pumpAndSettle();
+      expect(camera.captures, 1);
+      expect(result!.blinked, isFalse);
+    });
+
+    testWidgets('no blink for 10 s: the chip says the button now takes the photo', (tester) async {
+      const unlocked = 'No blink seen. Press the button to take the photo.';
+      await open(tester, waitForBlink: true);
+      await liveFrame(tester, eyesOpen);
+      expect(find.text('Blink to take the photo'), findsOneWidget);
+      expect(find.text(unlocked), findsNothing);
+      await tester.pump(const Duration(seconds: 10));
+      expect(find.text(unlocked), findsOneWidget);
+      expect(find.text('Blink to take the photo'), findsNothing);
+      await liveFrame(tester, eyesOpen);
+      expect(find.text(unlocked), findsOneWidget, reason: 'a good face keeps the unlocked hint');
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('a camera without live frames counts down as before (no blink can be seen)', (tester) async {
+      await open(tester, waitForBlink: true, canStream: false);
+      expect(find.text('3'), findsOneWidget);
+      expect(find.text('One face in view'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pumpAndSettle();
+      expect(result!.blinked, isFalse);
+    });
+
+    testWidgets('a refused photo: Try again waits for a new blink, not a countdown', (tester) async {
+      await open(tester, waitForBlink: true, scans: [noFaceScan, goodScan]);
+      await liveFrame(tester, eyesOpen);
+      await liveFrame(tester, eyesClosed);
+      await liveFrame(tester, eyesOpen);
+      await tester.pump();
+      expect(find.text('No face found'), findsOneWidget);
+      expect(camera.captures, 1);
+      await tester.tap(find.text('Try again'));
+      await tester.pump();
+      expect(find.text('Blink to take the photo'), findsOneWidget);
+      expect(find.text('3'), findsNothing);
+      await liveFrame(tester, eyesOpen);
+      expect(camera.captures, 1, reason: 'the old blink does not count');
+      await liveFrame(tester, eyesClosed);
+      await liveFrame(tester, eyesOpen);
+      await tester.pumpAndSettle();
+      expect(camera.captures, 2);
+      expect(result!.blinked, isTrue);
+    });
+
+    testWidgets('Arabic: the blink hint fits', (tester) async {
+      await open(tester, waitForBlink: true, locale: const Locale('ar'));
+      expect(find.text('ارمش لالتقاط الصورة'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pump(const Duration(seconds: 10));
+      expect(find.text('لم نرَ رمشة. اضغط الزر لالتقاط الصورة.'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.tap(find.text('إلغاء'));
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('without face check: the countdown as today, the photo not marked blinked', (tester) async {
+      await open(tester);
+      expect(find.text('3'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pumpAndSettle();
+      expect(result!.blinked, isFalse);
+    });
   });
 }

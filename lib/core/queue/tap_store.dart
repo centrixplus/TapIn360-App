@@ -15,18 +15,27 @@ abstract interface class TapStore {
   /// Newest first.
   Future<List<TapRecord>> recent({int limit = 50});
 
-  /// [site] and [time] come from the `200` answer (History, Home "last tap").
+  /// [site] and [time] come from the `200` answer (History, Home "last tap"); [faceReview] from
+  /// its `face_review` (face check §3.4).
   Future<void> markSent(
     String clientUuid, {
     required String result,
     required String message,
     String? site,
     DateTime? time,
+    bool faceReview = false,
   });
 
   /// The newest sent tap, or null.
   Future<TapRecord?> lastSent();
-  Future<void> markRejected(String clientUuid, {required String code, required String message});
+
+  /// [triesLeft]: `tries_left` of a `face_mismatch` refusal (face check §3.4).
+  Future<void> markRejected(String clientUuid, {required String code, required String message, int? triesLeft});
+
+  /// Face check **Try again** (face check §4.2): a tap refused with `face_mismatch` waits again
+  /// with [request] (its new photo), its result cleared. It keeps its row, so History shows one
+  /// tap and the tap keeps its place in the queue.
+  Future<void> requeue(String clientUuid, {required Map<String, Object?> request});
 
   /// Counts an attempt that got no usable answer, stores [error] and sets
   /// `offline: true` in the stored request for every later send. With

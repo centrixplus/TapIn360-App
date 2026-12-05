@@ -445,4 +445,138 @@ void main() {
     expect(await store.recent(), isEmpty);
     expect(sent, isEmpty);
   });
+
+  group('face check (face check §4.2)', () {
+    final photo = PunchPhoto(
+      jpeg: Uint8List.fromList([0xFF, 0xD8, 1, 2, 0xFF, 0xD9]),
+      takenAt: DateTime.utc(2026, 11, 17, 6, 2, 15),
+      faces: 1,
+    );
+    final blinked = photo.withBlink();
+    final retake = PunchPhoto(
+      jpeg: Uint8List.fromList([0xFF, 0xD8, 7, 7, 0xFF, 0xD9]),
+      takenAt: DateTime.utc(2026, 11, 17, 6, 2, 40),
+      faces: 1,
+    ).withBlink();
+    ApiRejected<PunchResult> mismatch(int triesLeft) => ApiRejected(
+      status: 422,
+      code: 'face_mismatch',
+      message: "Your face doesn't match. Face the camera in good light and try again.",
+      details: {'code': 'face_mismatch', 'tries_left': triesLeft},
+    );
+
+    Future<TapRejected> refusedTap() async {
+      answer = (_) => mismatch(1);
+      return await service.handle('A', mode: PunchMode.auto, photoRequired: true, takePhoto: () async => blinked)
+          as TapRejected;
+    }
+
+    test('every punch carries face.blink, false without a blink (card, button, plain photo)', () async {
+      await service.handle('A', mode: PunchMode.auto);
+      await service.handleButton(mode: PunchMode.auto);
+      await service.handle('B', mode: PunchMode.auto, photoRequired: true, takePhoto: () async => photo);
+      expect(sent.map((b) => b['face']), everyElement({'blink': false}));
+      expect(sent.last['photo'], photo.toJson(), reason: 'blink is not inside photo');
+    });
+
+    test('a photo taken after a blink: face.blink true', () async {
+      await service.handle('A', mode: PunchMode.auto, photoRequired: true, takePhoto: () async => blinked);
+      expect(sent.single['face'], {'blink': true});
+      expect(blinked.toJson(), photo.toJson(), reason: 'the photo object itself is unchanged');
+    });
+
+    test('an offline resend keeps face', () async {
+      answer = (_) => const ApiUnreachable('timeout');
+      await service.handle('A', mode: PunchMode.auto, photoRequired: true, takePhoto: () async => blinked);
+      answer = (_) => const ApiOk(PunchResult(result: 'check_in', message: 'ok'));
+      await queue.flush();
+      expect(sent.last['face'], {'blink': true});
+      expect(sent.last['offline'], isTrue);
+    });
+
+    test('face_mismatch → Rejected with tries_left and the tap id', () async {
+      final outcome = await refusedTap();
+      expect(outcome.code, 'face_mismatch');
+      expect(outcome.triesLeft, 1);
+      expect(outcome.clientUuid, 'uuid-$uuidSeq');
+      expect(outcome.canRetryFace, isTrue);
+    });
+
+    test('Try again: the same tap (client_uuid, time, place, card) with the new photo; one History row', () async {
+      final first = await refusedTap();
+      answer = (_) => const ApiOk(
+        PunchResult(result: 'check_in', message: 'Checked in at 09:02 — Head Office', site: 'Head Office'),
+      );
+      now = now.add(const Duration(seconds: 30));
+      final outcome = await service.retryFace(first.clientUuid!, takePhoto: () async => retake);
+      expect(outcome, isA<TapSent>());
+      expect((outcome as TapSent).photoTaken, isTrue);
+      expect(sent, hasLength(2));
+      for (final key in ['client_uuid', 'tapped_at', 'location', 'card_uid', 'action', 'device']) {
+        expect(sent.last[key], sent.first[key], reason: key);
+      }
+      expect(sent.last['photo'], retake.toJson());
+      expect(sent.last['face'], {'blink': true});
+      expect(sent.last['offline'], isFalse);
+      final rows = await store.recent();
+      expect(rows, hasLength(1));
+      expect(rows.single.status, TapStatus.sent);
+    });
+
+    test('refused again: tries_left 0; Cancel on the camera → nothing sent, still refused', () async {
+      final first = await refusedTap();
+      answer = (_) => mismatch(0);
+      final second = await service.retryFace(first.clientUuid!, takePhoto: () async => retake) as TapRejected;
+      expect((second.triesLeft, second.clientUuid), (0, first.clientUuid));
+      expect(await service.retryFace(first.clientUuid!, takePhoto: () async => null), isA<TapCancelled>());
+      expect(sent, hasLength(2));
+      expect((await store.byUuid(first.clientUuid!))!.status, TapStatus.rejected);
+    });
+
+    test('the third failure is saved for HR review: Sent with faceReview and the server message', () async {
+      final first = await refusedTap();
+      answer = (_) => const ApiOk(
+        PunchResult(
+          result: 'check_in',
+          message: "Checked in at 09:02 — Head Office\nYour face didn't match: sent to HR for review.",
+          site: 'Head Office',
+          faceReview: true,
+        ),
+      );
+      final outcome = await service.retryFace(first.clientUuid!, takePhoto: () async => retake) as TapSent;
+      expect(outcome.faceReview, isTrue);
+      expect(outcome.message, contains('sent to HR for review'));
+      expect((await store.byUuid(first.clientUuid!))!.faceReview, isTrue);
+    });
+
+    test('Try again is only for a face_mismatch refusal', () async {
+      answer = (_) => const ApiRejected(status: 422, code: 'too_soon', message: 'Too soon');
+      final rejected = await service.handle('A', mode: PunchMode.auto) as TapRejected;
+      expect(rejected.canRetryFace, isFalse);
+      expect(await service.retryFace(rejected.clientUuid!, takePhoto: () async => photo), isA<TapIgnored>());
+      expect(sent, hasLength(1));
+    });
+
+    test('Try again on a button check-in stays a button check-in (no card_uid)', () async {
+      answer = (_) => mismatch(1);
+      final first =
+          await service.handleButton(mode: PunchMode.auto, photoRequired: true, takePhoto: () async => blinked)
+              as TapRejected;
+      answer = (_) => const ApiOk(PunchResult(result: 'check_in', message: 'ok', site: 'Outside sites'));
+      final outcome = await service.retryFace(first.clientUuid!, takePhoto: () async => retake) as TapSent;
+      expect(outcome.byButton, isTrue);
+      expect(sent.last.containsKey('card_uid'), isFalse);
+    });
+
+    test('other taps waiting by then: the retry is marked offline (never refused again) and shows Saved', () async {
+      final first = await refusedTap();
+      await store.insert(waitingTap(uuid: 'other'));
+      answer = (_) => const ApiOk(PunchResult(result: 'check_in', message: 'ok'));
+      final outcome = await service.retryFace(first.clientUuid!, takePhoto: () async => retake);
+      expect(outcome, isA<TapSaved>());
+      await queue.flush();
+      expect(sent[1]['client_uuid'], first.clientUuid, reason: 'the retried tap keeps its place');
+      expect(sent[1]['offline'], isTrue);
+    });
+  });
 }

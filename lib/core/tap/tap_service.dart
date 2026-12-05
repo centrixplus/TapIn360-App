@@ -143,7 +143,48 @@ class TapService {
       return TapSaved(tappedAt: readAt, photoTaken: photo != null, byButton: byButton);
     }
     await _queue.flush();
+    return _outcomeOf(clientUuid, readAt, photoTaken: photo != null, byButton: byButton);
+  }
 
+  /// Face check **Try again** (face check §4.2): the tap the server refused with `face_mismatch`
+  /// is sent again — same `client_uuid`, time, place and device — with a new photo. The server
+  /// did not keep its `client_uuid`, so it is not a replay. Taps waiting by then go first and
+  /// the retry is marked offline (offline mismatches are saved for HR review, never refused).
+  Future<TapOutcome> retryFace(String clientUuid, {required Future<PunchPhoto?> Function() takePhoto}) async {
+    final row = await _store.byUuid(clientUuid);
+    if (row == null || row.status != TapStatus.rejected || row.resultCode != ErrorCodes.faceMismatch) {
+      return const TapIgnored();
+    }
+    final photo = await takePhoto();
+    if (photo == null) return const TapCancelled();
+    if (!_acceptsTaps()) return const TapNeedsLogin();
+    final queuedBehind = await _store.waitingCount() > 0;
+    await _store.requeue(
+      clientUuid,
+      request: {
+        ...row.request,
+        'offline': queuedBehind,
+        'photo': photo.toJson(),
+        'face': {'blink': photo.blinked},
+      },
+    );
+    final readAt = row.tappedAt ?? row.createdAt;
+    final byButton = !row.request.containsKey('card_uid');
+    if (queuedBehind) {
+      unawaited(_queue.flush());
+      return TapSaved(tappedAt: readAt, photoTaken: true, byButton: byButton);
+    }
+    await _queue.flush();
+    return _outcomeOf(clientUuid, readAt, photoTaken: true, byButton: byButton);
+  }
+
+  /// What the stored row of [clientUuid] says after its send (spec §6.2).
+  Future<TapOutcome> _outcomeOf(
+    String clientUuid,
+    DateTime readAt, {
+    required bool photoTaken,
+    required bool byButton,
+  }) async {
     final row = await _store.byUuid(clientUuid);
     return switch (row?.status) {
       TapStatus.sent => TapSent(
@@ -152,20 +193,26 @@ class TapService {
         site: row.resultSite,
         time: row.resultTime,
         tappedAt: readAt,
-        photoTaken: photo != null,
+        photoTaken: photoTaken,
         byButton: byButton,
+        faceReview: row.faceReview,
       ),
-      TapStatus.rejected => TapRejected(code: row!.resultCode ?? '', message: row.resultMessage ?? ''),
+      TapStatus.rejected => TapRejected(
+        code: row!.resultCode ?? '',
+        message: row.resultMessage ?? '',
+        clientUuid: clientUuid,
+        triesLeft: row.triesLeft,
+      ),
       _ when row?.lastError == ErrorCodes.accessSwitchedOff => TapSaved(
         tappedAt: readAt,
-        photoTaken: photo != null,
+        photoTaken: photoTaken,
         heldBy: ErrorCodes.accessSwitchedOff,
         byButton: byButton,
       ),
       _ =>
         _queue.isPaused
             ? const TapNeedsLogin()
-            : TapSaved(tappedAt: readAt, photoTaken: photo != null, byButton: byButton),
+            : TapSaved(tappedAt: readAt, photoTaken: photoTaken, byButton: byButton),
     };
   }
 }

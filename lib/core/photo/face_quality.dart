@@ -7,7 +7,15 @@ enum FaceLandmarkKind { leftEye, rightEye, noseBase, leftMouth, rightMouth, bott
 /// (origin top-left, image upright). Free of ML Kit types so [evaluateFaces]
 /// can be tested with made-up faces.
 class FaceInfo {
-  const FaceInfo({required this.box, this.yaw, this.roll, this.pitch, this.landmarks = const {}});
+  const FaceInfo({
+    required this.box,
+    this.yaw,
+    this.roll,
+    this.pitch,
+    this.landmarks = const {},
+    this.leftEyeOpen,
+    this.rightEyeOpen,
+  });
 
   final Rect box;
 
@@ -22,6 +30,11 @@ class FaceInfo {
 
   /// Landmarks the detector found; a missing key means it was not found.
   final Map<FaceLandmarkKind, Offset> landmarks;
+
+  /// Probability (0–1) that each eye is open (ML Kit classification, face check blink). Null
+  /// when not measured. The photo rule never uses them.
+  final double? leftEyeOpen;
+  final double? rightEyeOpen;
 }
 
 /// Why a photo (or a live preview frame) is not good enough, or [ok].

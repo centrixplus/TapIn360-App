@@ -8,6 +8,9 @@ abstract interface class HomeActions {
 
   /// Check in / Check out button (check-in methods §5.3); null in automatic mode.
   void checkIn(PunchAction? action);
+
+  /// Result screen **Try again** after `face_mismatch` (face check §4.2).
+  void retryFace();
   void openHistory();
   void openSettings();
   void allowLocation();

@@ -160,6 +160,7 @@
     "row_recorded_photo": "Card, location and photo recorded",
     "row_location": "Location recorded",
     "row_location_photo": "Location and photo recorded",
+    "row_face_review": "Photo sent to HR for review",
     "row_waiting": "Waiting to send · shown in History",
     "row_no_gps": "No GPS signal",
     "done": "Done",
@@ -183,7 +184,8 @@
       "invalid_token": "Logged out",
       "access_switched_off": "Your access is switched off",
       "card_required": "NFC card required",
-      "no_sites": "No sites set up"
+      "no_sites": "No sites set up",
+      "face_mismatch": "Face doesn't match"
     }
   },
   "photo": {
@@ -204,6 +206,28 @@
     "camera_denied": "Camera access is needed for the attendance photo. Allow it in Settings.",
     "no_camera": "This phone has no front camera.",
     "camera_failed": "The camera could not start."
+  },
+  "face": {
+    "consent_title": "Face check",
+    "consent_body": "Your company uses face check. TapIn360 stores a face template on your company's TapIn360 server, only for attendance. HR can delete it; it is deleted when you leave.",
+    "agree": "Agree",
+    "not_now": "Not now",
+    "ask_hr": "Ask HR about face check.",
+    "title": "Register your face",
+    "step": "Step {n} of {total}",
+    "look_straight": "Look straight",
+    "blink": "Blink",
+    "turn_one_side": "Turn your head to one side",
+    "turn_other_side": "Now turn your head to the other side",
+    "no_live_camera": "This phone's camera can't run the face check. Ask HR about face check.",
+    "sending": "Registering your face…",
+    "registered": "Face registered",
+    "registered_body": "You can now check in.",
+    "continue": "Continue",
+    "failed": "Face registration failed ({code}).",
+    "blink_hint": "Blink to take the photo",
+    "no_blink_hint": "No blink seen. Press the button to take the photo.",
+    "last_try": "If it doesn't match again, it will be saved and sent to HR for review."
   },
   "history": {
     "title": "History",

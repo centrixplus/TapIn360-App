@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nfc_attendance/core/photo/camera_session.dart';
+import 'package:nfc_attendance/core/photo/face_finder.dart';
 import 'package:nfc_attendance/core/photo/face_quality.dart';
 import 'package:nfc_attendance/core/photo/photo_processor.dart';
 import 'package:nfc_attendance/core/photo/punch_photo.dart';
@@ -50,6 +51,43 @@ void main() {
       expect((result as PhotoRejected).problem, problem);
     });
   }
+
+  group('without the face rule (exempt from face check: a face covering)', () {
+    final covered = scanOf([
+      face(
+        without: {
+          FaceLandmarkKind.noseBase,
+          FaceLandmarkKind.leftMouth,
+          FaceLandmarkKind.rightMouth,
+          FaceLandmarkKind.bottomMouth,
+        },
+      ),
+    ]);
+    final scans = <(String, FaceScan, int)>[
+      ('no face', noFaceScan, 0),
+      ('a covered face (no nose or mouth)', covered, 1),
+      ('half a face', halfFaceScan, 1),
+      ('a turned head', turnedFaceScan, 1),
+      ('two faces', twoFacesScan, 2),
+    ];
+    for (final (name, scan, count) in scans) {
+      test('$name → accepted; faces = $count (the number found)', () async {
+        final result = await PhotoProcessor(
+          faces: FakeFaceFinder([scan]),
+          encode: encode,
+          faceRule: false,
+        ).process(shot);
+        final photo = (result as PhotoAccepted).photo;
+        expect(photo.faces, count);
+        expect(photo.jpeg, await fakeEncode(fakeJpeg));
+      });
+    }
+
+    test('with the rule (everyone else), the covered face is refused as today', () async {
+      final result = await PhotoProcessor(faces: FakeFaceFinder([covered]), encode: encode).process(shot);
+      expect((result as PhotoRejected).problem, PhotoProblem.notWhole);
+    });
+  });
 
   test('every face verdict maps to a problem, and only ok to none', () {
     for (final quality in FaceQuality.values) {

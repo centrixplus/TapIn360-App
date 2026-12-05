@@ -41,6 +41,26 @@ abstract final class ErrorCodes {
   /// Card or GPS, and the company has no site with a map point (check-in methods §4.2). Final.
   static const noSites = 'no_sites';
 
+  /// Face check applies and the punch has no `face` object: an app without face check
+  /// (face check §3.4). Final.
+  static const updateApp = 'update_app';
+
+  /// Face check applies and the employee has no face registered yet: the app opens the
+  /// registration flow (face check §4.2). Final for this tap.
+  static const faceRegistrationRequired = 'face_registration_required';
+
+  /// Online, the face did not match (or none was found); `tries_left` in the error. The server did
+  /// not keep the `client_uuid`, so the same tap may be sent again with a new photo.
+  static const faceMismatch = 'face_mismatch';
+
+  // `POST /face/register` refusals (face check §3.6).
+  static const alreadyRegistered = 'already_registered';
+  static const faceCheckOff = 'face_check_off';
+  static const consentRequired = 'consent_required';
+  static const noFace = 'no_face';
+  static const twoFaces = 'two_faces';
+  static const facePhotosDiffer = 'face_photos_differ';
+
   static const all = {
     badRequest,
     invalidCredentials,
@@ -64,6 +84,15 @@ abstract final class ErrorCodes {
     invalidPhoto,
     cardRequired,
     noSites,
+    updateApp,
+    faceRegistrationRequired,
+    faceMismatch,
+    alreadyRegistered,
+    faceCheckOff,
+    consentRequired,
+    noFace,
+    twoFaces,
+    facePhotosDiffer,
   };
 
   // App-side codes stored on rejected taps (never sent by a server).

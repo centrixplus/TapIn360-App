@@ -6,6 +6,7 @@ import 'package:nfc_manager/nfc_manager.dart' show NfcAvailability;
 import '../../core/api/api_models.dart';
 import '../../core/api/api_outcome.dart';
 import '../../core/api/attendance_api.dart';
+import '../../core/api/error_codes.dart';
 import '../../core/location/location_gateway.dart';
 import '../../core/location/location_tracker.dart';
 import '../../core/photo/punch_photo.dart';
@@ -59,10 +60,11 @@ class HomeController extends StateNotifier<HomeState> {
     );
   }
 
-  Future<void> refreshStatus() async {
-    if (!state.loggedIn) return;
+  /// True when `/status` answered and the session took its settings.
+  Future<bool> refreshStatus() async {
+    if (!state.loggedIn) return false;
     final outcome = await _api.status();
-    if (!mounted) return;
+    if (!mounted) return false;
     switch (outcome) {
       case ApiOk(:final value):
         state = state.copyWith(
@@ -71,6 +73,7 @@ class HomeController extends StateNotifier<HomeState> {
           site: value.site,
         );
         await _session.applyStatus(value);
+        return true;
       case ApiRejected(isUnauthorized: true):
         await _session.expire();
       case ApiRejected(isSwitchedOff: true):
@@ -79,6 +82,7 @@ class HomeController extends StateNotifier<HomeState> {
       case ApiRejected() || ApiUnreachable():
         state = state.copyWith(statusKind: StatusKind.unavailable);
     }
+    return false;
   }
 
   /// Waiting badge and the "Last tap" line.
@@ -159,6 +163,18 @@ class HomeController extends StateNotifier<HomeState> {
     return outcome;
   }
 
+  /// Result screen **Try again** after `face_mismatch` (face check §4.2): the camera opens
+  /// again and the same tap is sent with the new photo.
+  Future<TapOutcome> retryFace({required Future<PunchPhoto?> Function() takePhoto}) async {
+    final shown = state.result;
+    if (shown is! TapRejected || !shown.canRetryFace || state.processing) return const TapIgnored();
+    state = state.copyWith(result: null, processing: true);
+    final outcome = await _taps.retryFace(shown.clientUuid!, takePhoto: takePhoto);
+    if (!mounted) return outcome;
+    _show(outcome);
+    return outcome;
+  }
+
   /// The result of a card tap or a button check-in.
   void _show(TapOutcome outcome) {
     switch (outcome) {
@@ -169,15 +185,26 @@ class HomeController extends StateNotifier<HomeState> {
       case TapSent():
         state = state.copyWith(processing: false, result: outcome, selectedAction: null);
         unawaited(refreshStatus());
-      case TapRejected():
+      case TapRejected(:final code):
         state = state.copyWith(processing: false, result: outcome, selectedAction: null);
         // The company may have changed its settings since the last /status (e.g. HR
-        // switched photos on: `photo_required`). Re-read them so the next tap follows them
-        // instead of being refused the same way again.
-        unawaited(refreshStatus());
+        // switched photos or face check on: `photo_required`). Re-read them so the next tap
+        // follows them instead of being refused the same way again.
+        if (code == ErrorCodes.faceRegistrationRequired) {
+          unawaited(_openFaceRegistration());
+        } else {
+          unawaited(refreshStatus());
+        }
       case TapSaved():
         state = state.copyWith(processing: false, result: outcome, selectedAction: null);
     }
+  }
+
+  /// `face_registration_required` (face check §4.2): `/status` first, so the session learns that
+  /// face check is on and the router opens the registration flow. Without an answer from
+  /// `/status`, the punch answer is enough.
+  Future<void> _openFaceRegistration() async {
+    if (!await refreshStatus()) await _session.needFaceRegistration();
   }
 
   void _onGps() {

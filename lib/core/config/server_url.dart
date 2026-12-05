@@ -22,12 +22,21 @@ String? normaliseServerUrl(String input) {
 /// same list is in `network_security_config.xml`; iOS allows local networking.
 const cleartextHosts = {'localhost', '127.0.0.1', '10.0.2.2'};
 
-/// True for an `http://` URL whose host is not in [cleartextHosts]: the app
-/// refuses it ("https required") instead of failing later as unreachable.
+/// LOCAL TESTING ONLY: one more host allowed over plain `http://`, given at
+/// build time with `--dart-define=TAPIN_TEST_CLEARTEXT_HOST=<host>` (an iPhone
+/// on the same Wi-Fi as a test server, which `adb reverse` cannot reach).
+/// Store builds never set it: empty, nothing changes.
+const testCleartextHost = String.fromEnvironment('TAPIN_TEST_CLEARTEXT_HOST');
+
+/// True for an `http://` URL whose host is not in [cleartextHosts] (or the
+/// test build's [testCleartextHost]): the app refuses it ("https required")
+/// instead of failing later as unreachable.
 bool isInsecureServerUrl(String url) {
   final uri = Uri.tryParse(url);
   if (uri == null || uri.scheme.toLowerCase() != 'http') return false;
-  return !cleartextHosts.contains(uri.host.toLowerCase());
+  final host = uri.host.toLowerCase();
+  if (testCleartextHost.isNotEmpty && host == testCleartextHost.toLowerCase()) return false;
+  return !cleartextHosts.contains(host);
 }
 
 /// `base` + `/` + `path`; [base] is already normalised (no trailing slash).

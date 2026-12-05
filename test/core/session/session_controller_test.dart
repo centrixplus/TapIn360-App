@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nfc_attendance/core/api/api_models.dart';
@@ -213,6 +214,110 @@ void main() {
       expect(controller.state.sites, isEmpty);
       expect((await storage.load()).checkinMethod, CheckinMethod.card);
       expect((await storage.load()).sites, isEmpty);
+    });
+  });
+
+  group('face check (face check §4.1)', () {
+    final photo = Uint8List.fromList([0xFF, 0xD8, 1, 0xFF, 0xD9]);
+
+    test('login and applyStatus carry face_check to the session and to storage', () async {
+      await build(initial: const Session(deviceId: 'dev-1', serverUrl: base));
+      adapter.handler = (_) => jsonResponse(200, {
+        ...loginOk(),
+        'settings': {
+          'punch_mode': 'auto',
+          'photo_required': true,
+          'face_check': {'required': true, 'registered': false},
+        },
+      });
+      await controller.login('041234567890', '1234');
+      expect(controller.state.needsFaceRegistration, isTrue);
+      expect((await storage.load()).faceCheck, const FaceCheck(isRequired: true));
+
+      await controller.applyStatus(
+        const StatusResult(
+          employee: Employee(id: 17, name: 'Ahmed Ali'),
+          state: AttendanceState.checkedOut,
+          punchMode: PunchMode.auto,
+          photoRequired: true,
+          faceCheck: FaceCheck(isRequired: true, isRegistered: true),
+        ),
+      );
+      expect(controller.state.needsFaceRegistration, isFalse);
+      expect((await storage.load()).faceCheck.isRegistered, isTrue);
+    });
+
+    test('registerFace: POST /face/register with this device; success → registered, stored', () async {
+      await build(initial: loggedIn);
+      await controller.needFaceRegistration();
+      adapter.handler = (_) => jsonResponse(200, {'registered': true, 'message': 'Face registered.'});
+      final outcome = await controller.registerFace([photo, photo], localIp: '192.168.1.25');
+      expect(outcome, isA<ApiOk<bool>>());
+      expect(adapter.requests.single.uri.path, endsWith('/face/register'));
+      expect(adapter.bodyOf(0)['app_version'], '1.0.0+1');
+      expect(adapter.bodyOf(0)['device'], {'hardware_id': 'hw-1', 'local_ip': '192.168.1.25'});
+      expect(controller.state.needsFaceRegistration, isFalse);
+      expect((await storage.load()).faceCheck, const FaceCheck(isRequired: true, isRegistered: true));
+    });
+
+    test('registerFace refused: nothing changes; a 401 ends the session', () async {
+      await build(initial: loggedIn);
+      await controller.needFaceRegistration();
+      adapter.handler = (_) => jsonResponse(
+        422,
+        errorBody('face_photos_differ', 'The two photos do not show the same face. Try again.'),
+      );
+      final refused = await controller.registerFace([photo, photo]);
+      expect((refused as ApiRejected).code, 'face_photos_differ');
+      expect(controller.state.needsFaceRegistration, isTrue);
+
+      adapter.handler = (_) => jsonResponse(401, errorBody('invalid_token', 'Session revoked'));
+      await controller.registerFace([photo, photo]);
+      expect(controller.state.isLoggedIn, isFalse);
+      expect(controller.state.expired, isTrue);
+    });
+
+    test('registerFace 409 already_registered: the face is on the server → registered, stored', () async {
+      await build(initial: loggedIn);
+      await controller.needFaceRegistration();
+      adapter.handler = (_) => jsonResponse(409, errorBody('already_registered', 'Your face is already registered.'));
+      final outcome = await controller.registerFace([photo, photo]);
+      expect((outcome as ApiRejected).code, 'already_registered');
+      expect(controller.state.needsFaceRegistration, isFalse);
+      expect((await storage.load()).faceCheck, const FaceCheck(isRequired: true, isRegistered: true));
+    });
+
+    test('registerFace 409 face_check_off: no face check for this employee → not required, stored', () async {
+      await build(initial: loggedIn);
+      await controller.needFaceRegistration();
+      adapter.handler = (_) => jsonResponse(409, errorBody('face_check_off', 'Face check is off.'));
+      final outcome = await controller.registerFace([photo, photo]);
+      expect((outcome as ApiRejected).code, 'face_check_off');
+      expect(controller.state.needsFaceRegistration, isFalse);
+      expect((await storage.load()).faceCheck, FaceCheck.off);
+    });
+
+    test('needFaceRegistration: required, not registered, photos on — stored', () async {
+      await build(initial: loggedIn);
+      await controller.needFaceRegistration();
+      expect(controller.state.needsFaceRegistration, isTrue);
+      expect(controller.state.photoRequired, isTrue);
+      final stored = await storage.load();
+      expect((stored.faceCheck, stored.photoRequired), (const FaceCheck(isRequired: true), true));
+    });
+
+    test('declineFaceCheck (Not now): logged out with "Ask HR", waiting taps kept for the next login', () async {
+      await build(initial: loggedIn);
+      await taps.insert(waitingTap(uuid: 'mine', employeeId: 17));
+      adapter.handler = (_) => jsonResponse(200, {'ok': true});
+      await controller.declineFaceCheck();
+      expect(adapter.requests.single.uri.path, endsWith('/logout'));
+      expect(controller.state.isLoggedIn, isFalse);
+      expect(controller.state.faceDeclined, isTrue);
+      expect(controller.state.expired, isFalse);
+      expect((await storage.load()).token, isNull);
+      expect(await taps.waitingCount(), 1);
+      expect(queue.isPaused, isTrue);
     });
   });
 

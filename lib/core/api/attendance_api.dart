@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 
@@ -62,6 +63,28 @@ class AttendanceApi {
   Future<ApiOutcome<PunchResult>> punch(Map<String, Object?> body) async {
     final raw = await _send('POST', 'punch', body: body);
     return _typed(raw, PunchResult.fromJson);
+  }
+
+  /// `POST /face/register` (face check §3.6): the two straight photos of the guided registration
+  /// (base64 JPEG, as punch photos), the consent, the app version and the `device` block of
+  /// `/punch`. `200 {"registered": true}` → true.
+  Future<ApiOutcome<bool>> registerFace({
+    required List<Uint8List> photos,
+    required String appVersion,
+    required String hardwareId,
+    required String? localIp,
+  }) async {
+    final raw = await _send(
+      'POST',
+      'face/register',
+      body: {
+        'photos': [for (final photo in photos) base64Encode(photo)],
+        'consent': true,
+        'app_version': appVersion,
+        'device': {'hardware_id': hardwareId, 'local_ip': localIp},
+      },
+    );
+    return _typed<bool>(raw, (json) => json['registered'] == true ? true : null);
   }
 
   Future<ApiOutcome<StatusResult>> status() async {

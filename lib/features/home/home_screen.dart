@@ -148,17 +148,22 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
 
   /// Full-screen front camera (spec §15.3). Home stays active underneath, so
   /// the GPS stream keeps running while the photo is taken. [cardRead] false: the
-  /// Check in button (no "Card read at" line).
+  /// Check in button or face check Try again (no "Card read at" line). With face check on,
+  /// the camera waits for a blink (face check §4.2); exempt from it, no face rule.
   Future<PunchPhoto?> _takePhoto({bool cardRead = true}) async {
     if (!mounted) return null;
+    final faceCheck = ref.read(sessionProvider).faceCheck;
+    final blink = faceCheck.isRequired;
     return Navigator.of(context).push<PunchPhoto?>(
       MaterialPageRoute(
         fullscreenDialog: true,
         builder: (_) => PhotoCaptureScreen(
           cardReadAt: cardRead ? DateTime.now() : null,
           camera: CameraPluginSession(),
-          faceFinder: MlKitFaceFinder(),
+          faceFinder: MlKitFaceFinder(eyes: blink),
           encode: compressPhotoInBackground,
+          waitForBlink: blink,
+          faceRule: !faceCheck.photoWithoutFaceRule,
           onOpenSettings: ref.read(locationGatewayProvider).openAppSettings,
         ),
       ),
@@ -215,6 +220,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
   @override
   void checkIn(PunchAction? action) =>
       unawaited(_controller.onCheckInButton(action, takePhoto: () => _takePhoto(cardRead: false)));
+
+  @override
+  void retryFace() => unawaited(_controller.retryFace(takePhoto: () => _takePhoto(cardRead: false)));
 
   @override
   void openHistory() => _openPage(Routes.history);

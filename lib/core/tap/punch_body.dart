@@ -30,5 +30,8 @@ Map<String, Object?> buildPunchBody({
     'device': {'hardware_id': hardwareId, 'local_ip': localIp},
     // Spec §15.1; kept in the queued punch so offline resends carry it.
     'photo': ?photo?.toJson(),
+    // Face check §4.2: on every punch, so the server can tell this app from one without face
+    // check; `blink` only when the camera waited for a blink before the photo.
+    'face': {'blink': photo?.blinked ?? false},
   };
 }

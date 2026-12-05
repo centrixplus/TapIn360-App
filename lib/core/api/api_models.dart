@@ -94,6 +94,47 @@ class Site {
   int get hashCode => Object.hash(id, name, lat, lng, radiusM);
 }
 
+/// `settings.face_check` of `/login` and `/status` (face check §3.7). [isRequired]: the company
+/// switch is on and the employee is not exempt; [isRegistered]: the employee's face is registered;
+/// [isExempt]: HR exempted the employee (absent on older servers → false).
+/// Absent (a server without face check) → [off].
+class FaceCheck {
+  const FaceCheck({this.isRequired = false, this.isRegistered = false, this.isExempt = false});
+
+  static const off = FaceCheck();
+
+  final bool isRequired;
+  final bool isRegistered;
+  final bool isExempt;
+
+  /// The registration flow comes before anything else (face check §4.1).
+  bool get needsRegistration => isRequired && !isRegistered;
+
+  /// Exempt (e.g. a face covering): the check-in photo is taken without the face rule, with
+  /// however many faces are found (0 included); HR still gets the photo. Face check keeps the rule.
+  bool get photoWithoutFaceRule => isExempt && !isRequired;
+
+  static FaceCheck fromJson(Object? json) => json is Map
+      ? FaceCheck(
+          isRequired: json['required'] == true,
+          isRegistered: json['registered'] == true,
+          isExempt: json['exempt'] == true,
+        )
+      : off;
+
+  Map<String, Object?> toJson() => {'required': isRequired, 'registered': isRegistered, 'exempt': isExempt};
+
+  @override
+  bool operator ==(Object other) =>
+      other is FaceCheck &&
+      other.isRequired == isRequired &&
+      other.isRegistered == isRegistered &&
+      other.isExempt == isExempt;
+
+  @override
+  int get hashCode => Object.hash(isRequired, isRegistered, isExempt);
+}
+
 class Employee {
   const Employee({required this.id, required this.name});
 
@@ -152,6 +193,7 @@ class LoginResult {
     this.photoRequired = false,
     this.checkinMethod = CheckinMethod.card,
     this.sites = const [],
+    this.faceCheck = FaceCheck.off,
     this.serverTime,
   });
 
@@ -165,6 +207,9 @@ class LoginResult {
   /// `settings.checkin_method` / `settings.sites` (check-in methods §4.1); absent → card, none.
   final CheckinMethod checkinMethod;
   final List<Site> sites;
+
+  /// `settings.face_check` (face check §3.7); absent → off.
+  final FaceCheck faceCheck;
   final DateTime? serverTime;
 
   static LoginResult? fromJson(Map<String, Object?> json) {
@@ -179,19 +224,23 @@ class LoginResult {
       photoRequired: settings is Map && settings['photo_required'] == true,
       checkinMethod: CheckinMethod.parse(settings is Map ? settings['checkin_method'] : null),
       sites: Site.listFromJson(settings is Map ? settings['sites'] : null),
+      faceCheck: FaceCheck.fromJson(settings is Map ? settings['face_check'] : null),
       serverTime: parseServerTime(json['server_time']),
     );
   }
 }
 
 class PunchResult {
-  const PunchResult({required this.result, required this.message, this.time, this.site});
+  const PunchResult({required this.result, required this.message, this.time, this.site, this.faceReview = false});
 
   /// `check_in` or `check_out`.
   final String result;
   final String message;
   final DateTime? time;
   final String? site;
+
+  /// `face_review`: recorded, but the face did not match; saved for HR review (face check §3.4).
+  final bool faceReview;
 
   /// Any 200 means the server recorded the tap, so parsing is lenient.
   static PunchResult fromJson(Map<String, Object?> json) {
@@ -203,6 +252,7 @@ class PunchResult {
       message: message is String ? message : '',
       time: parseServerTime(json['time']),
       site: site is String ? site : null,
+      faceReview: json['face_review'] == true,
     );
   }
 
@@ -211,6 +261,7 @@ class PunchResult {
     'message': message,
     'time': time?.toIso8601String(),
     'site': site,
+    if (faceReview) 'face_review': true,
   };
 }
 
@@ -222,6 +273,7 @@ class StatusResult {
     this.photoRequired = false,
     this.checkinMethod = CheckinMethod.card,
     this.sites = const [],
+    this.faceCheck = FaceCheck.off,
     this.since,
     this.site,
     this.serverTime,
@@ -237,6 +289,9 @@ class StatusResult {
   /// `settings.checkin_method` / `settings.sites` (check-in methods §4.1); absent → card, none.
   final CheckinMethod checkinMethod;
   final List<Site> sites;
+
+  /// `settings.face_check` (face check §3.7); absent → off.
+  final FaceCheck faceCheck;
   final DateTime? since;
   final String? site;
   final DateTime? serverTime;
@@ -259,6 +314,7 @@ class StatusResult {
           (settings is Map && settings['photo_required'] == true) || json['photo_required'] == true,
       checkinMethod: CheckinMethod.parse(settings is Map ? settings['checkin_method'] : null),
       sites: Site.listFromJson(settings is Map ? settings['sites'] : null),
+      faceCheck: FaceCheck.fromJson(settings is Map ? settings['face_check'] : null),
       since: parseServerTime(json['since']),
       site: site is String ? site : null,
       serverTime: parseServerTime(json['server_time']),
