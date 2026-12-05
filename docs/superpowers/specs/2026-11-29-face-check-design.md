@@ -30,6 +30,7 @@ after repeated failures it is saved for HR to review.
 | D5 | **Matching on the customer server** (`nfc_attendance`), with OpenCV: YuNet finds the face (MIT licence), SFace compares it (Apache 2.0 licence), int8 models shipped inside the module. Not on the phone, not a cloud service. |
 | D6 | **Liveness on the phone** with the ML Kit face detection the app already has: registration = blink + head turn left and right; each check-in = one blink before the photo is taken. |
 | D7 | **Offline check-ins are never refused for the face**: matched when they reach the server; no match → saved with Face review. |
+| D9 | **Added 2026-11-29 (code review):** an **exempt** employee still takes the check-in photo when photos are required, but the phone does not insist on a fully visible face (face covering, e.g. niqab); `photo.faces` may be 0. Applies whether or not Face check is on. |
 | D8 | **Privacy:** the face template and reference photo live only in the customer's own database (never on the master, a phone or a third party); deleted on Reset face and when the employee is archived; consent is asked in the app and recorded. |
 
 ## 3. Customer backend (`nfc_attendance`, `tapin_tenant`)
@@ -80,12 +81,16 @@ New fields on `hr.employee`:
 ### 3.4 Rules at check-in (`POST /punch`)
 
 Face check **applies** when the company switch is on and the employee is not exempt. It runs **last,
-just before the action** (after device, place, time and minimum-gap checks), so a tap refused for
-another reason never counts as a failed face try and the matching cost is paid only once.
+just before the tap is recorded** (after the device, place, time, minimum-gap and action checks such
+as "already checked in"), so a tap refused for another reason never counts as a failed face try and
+the matching cost is paid only once.
 
 1. Offline tap made before `nfc_face_check_since` → `face_result = skipped`, accepted (as photos do).
+   Any other offline tap that cannot be compared (no `face` object from an old app, or no template
+   yet) → `face_result = skipped`, accepted with `face_review = True` (D7: offline is never refused
+   for the face). Rules 2 and 3 below apply to online taps only.
 2. No `face` object in the payload (an app that cannot do face check: the new app sends one with
-   every photo, §4.2) → refused `422 update_app`: "Update the TapIn360 app to check in." The blink
+   every punch, §4.2) → refused `422 update_app`: "Update the TapIn360 app to check in." The blink
    is the phone's liveness check only; the server matches the face whether `blink` is true or false.
 3. Employee has no template → refused `409 face_registration_required`: "Register your face to check
    in." (the app opens registration).
@@ -133,8 +138,9 @@ check in silently as someone else.
 
 ### 3.7 Login and status
 
-`settings` of `/login` and `/status` gains `"face_check": {"required": bool, "registered": bool}`;
-`photo_required` is true whenever `required` is.
+`settings` of `/login` and `/status` gains `"face_check": {"required": bool, "registered": bool, "exempt": bool}`;
+`photo_required` is true whenever `required` is. `exempt` = the employee's Exempt box (whatever the
+company switch): the app then takes the check-in photo without the full-face rule (D9).
 
 ## 4. App (`TapIn360-App`)
 
@@ -146,17 +152,16 @@ After login or a status refresh with `required && !registered`:
    company's TapIn360 server, only for attendance. HR can delete it; it is deleted when you leave."
    Buttons **Agree** / **Not now** (Not now → logged out, "Ask HR about face check.").
 2. **Camera guide** (front camera, the existing camera session and ML Kit finder): "Look straight"
-   → photo 1 → "Blink" (eyes open → closed → open) → photo 2 → "Turn your head left" → "Turn your
-   head right" (head yaw from ML Kit). Each step shows progress; a lost face restarts the step.
+   → photo 1 → "Blink" (eyes open → closed → open) → photo 2 → "Turn your head to one side" → "Now turn your head to the other side" (the first turn may go
+   either way: the yaw sign differs between platforms) (head yaw from ML Kit). Each step shows progress; a lost face restarts the step.
 3. Sends both photos (640 px JPEG, as check-in photos) to `/face/register` → **Face registered**.
    Server refusals are shown with **Try again**.
 
 ### 4.2 Check-in
 
 - When face check is required, the check-in camera waits for **one blink** before it takes the
-  photo (hint "Blink to take the photo"). Every punch that carries a photo sends
-  `"face": {"blink": true|false}` (false when face check was not required on the phone), so the
-  server can tell this app from an old one.
+  photo (hint "Blink to take the photo"). Every punch sends `"face": {"blink": true|false}` (false
+  when face check was not required on the phone), so the server can tell this app from an old one.
 - On `photo_required` or `face_registration_required` the app refreshes `/status` first, so a switch
   turned on since the last refresh is picked up.
 - `face_mismatch` → message with **Try again** (opens the camera again, resends the same tap with

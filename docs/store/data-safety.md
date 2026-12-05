@@ -22,13 +22,17 @@ pages from **Settings** in its current language (`lib/core/config/tapin_config.d
 |---|---|---|
 | Company lookup | company code (path), `Accept-Language` → `account.tapin360.co` | `lib/core/directory/directory_api.dart` |
 | `POST /login` | `login` (Employee ID), `password` (PIN), `device.{id (app-install UUID v4), platform, model, app_version, hardware_id (Android `ANDROID_ID` / iOS `identifierForVendor`), os_version}` | `lib/core/api/attendance_api.dart:47`, `lib/core/api/api_models.dart:48`, `lib/core/device/device_descriptor.dart`, `lib/app/bootstrap.dart:30` |
-| `POST /punch` | `client_uuid`, `card_uid`, `action`, `tapped_at`, `offline`, `location.{lat, lng, accuracy_m, is_mocked, captured_at}`, `device.{hardware_id, local_ip}`, `photo.{mime, data (JPEG ≤ 640 px), taken_at, faces}` when the employer requires photos | `lib/core/tap/punch_body.dart`, `lib/core/location/gps_fix.dart`, `lib/core/photo/punch_photo.dart`, `lib/core/device/local_ip.dart` |
+| `POST /punch` | `client_uuid`, `card_uid`, `action`, `tapped_at`, `offline`, `location.{lat, lng, accuracy_m, is_mocked, captured_at}`, `device.{hardware_id, local_ip}`, `photo.{mime, data (JPEG ≤ 640 px), taken_at, faces}` when the employer requires photos; from 1.1.0 `face.{blink}` on every punch (whether the app saw a blink before the photo) | `lib/core/tap/punch_body.dart`, `lib/core/location/gps_fix.dart`, `lib/core/photo/punch_photo.dart`, `lib/core/device/local_ip.dart` |
+| `POST /face/register` (1.1.0, only when the employer turns face check on) | `photos` (two JPEG ≤ 640 px, looking straight, before and after a blink), `consent: true`, `app_version`, `device.{hardware_id, local_ip}` | face check plan Task A3 (re-verify the file once built) |
 | `GET /status`, `POST /logout` | Bearer token only (`{}` body on logout) | `lib/core/api/attendance_api.dart:67-75` |
 | Google ML Kit (SDK) | Google's own usage/diagnostic metrics (see below); no images | `pubspec.yaml` (`google_mlkit_face_detection` 0.15.1 → Android `com.google.mlkit:face-detection:16.1.7`, bundled model; iOS `GoogleMLKit/FaceDetection`), `mobile_scanner` 7.5.0 (Android: bundled `com.google.mlkit:barcode-scanning:17.3.0`; iOS: Apple Vision) |
 
 The server also records, without the app sending it: the request's **public IP** (`nfc.attendance.punch.remote_ip`,
 `hr.attendance.in/out_ip_address`, `nfc.attendance.device.last_ip`), the distance from the site, and the phone
-model / OS / app version in `hr.attendance.in/out_browser`.
+model / OS / app version in `hr.attendance.in/out_browser`. With face check (1.1.0, off by default) the employer's portal
+makes a face template (SFace, 128 numbers) from the two registration photos and keeps it with the first photo and the consent
+time; each check-in photo gets a match score. The template stays in the employer's own database (never sent to the phone, the
+master or any third party). **1.1.0 rows below were written from the face check spec/plan: re-verify against the built code.**
 
 ## Google Play: Data safety
 
@@ -46,12 +50,13 @@ Data types:
 | Play category → type | Collected | Shared | Processed ephemerally | Required or optional | Purposes | Notes / code |
 |---|---|---|---|---|---|---|
 | Location → **Precise location** | Yes | No | No (stored with the tap on the server) | Required | App functionality; Fraud prevention, security and compliance (site radius, mock-location check) | `gps_fix.dart`, `location_gateway.dart` (high accuracy, while-in-use only). No approximate-only declaration needed: the app blocks taps on approximate permission. |
-| Photos and videos → **Photos** | Yes, only when the employer turns photos on (default **on** for new portals: `res.company.nfc_photo_required` default `True`) | No | No (kept on the tap and attendance record) | Required (no tap without it when the employer requires it) | App functionality; Fraud prevention, security and compliance | Front camera only, ≤ 640 px JPEG (`photo_compressor.dart`). On the phone the image is deleted from the queue row once the tap is sent, refused or discarded (`sqlite_tap_store.dart` `_finish`, `rejectWaitingNotOwnedBy`). |
+| Photos and videos → **Photos** | Yes, only when the employer turns photos on (default **on** for new portals: `res.company.nfc_photo_required` default `True`) | No | No (kept on the tap and attendance record) | Required (no tap without it when the employer requires it) | App functionality; Fraud prevention, security and compliance | Front camera only, ≤ 640 px JPEG (`photo_compressor.dart`). 1.1.0: also the two face-registration photos when the employer turns face check on (sent once, not saved on the phone). On the phone the image is deleted from the queue row once the tap is sent, refused or discarded (`sqlite_tap_store.dart` `_finish`, `rejectWaitingNotOwnedBy`). |
 | Personal info → **User IDs** | Yes (Employee ID typed at login; employee record id returned by the server and stored with queued taps) | No | No | Required | App functionality; Account management | `api_models.dart` `Employee`, `session_store.dart` |
 | Device or other IDs | Yes: `ANDROID_ID` (`hardware_id`), app-install UUID (`device.id`), phone's local IP (`device.local_ip`); ML Kit per-installation identifiers (collected by Google) | No | No | Required | App functionality; Fraud prevention, security and compliance (device binding); Analytics (ML Kit only) | `hardware_id.dart`, `system_channel.dart` (`getAndroidId`), `local_ip.dart`. Play has no separate "IP address" type; declaring the local IP here is the conservative choice (**confirm**). |
 | App info and performance → **Diagnostics** | Yes, by Google ML Kit (performance metrics, error codes, API configuration, event type) | No (Google: ML Kit "does not transfer this data to third-parties") | No | Required (no opt-out in the app) | Analytics | Google: "Used for diagnostics and usage analytics". https://developers.google.com/ml-kit/android-data-disclosure |
 | App activity → **App interactions** | Yes, by Google ML Kit ("usage analytics": API usage events) | No | No | Required | Analytics | Conservative reading of Google's "usage analytics" (**confirm**). |
 | App activity → **Other actions** | Yes: each attendance tap (card UID, tap time, check-in/out action, offline flag) | No | No | Required | App functionality | `punch_body.dart`. Could also be argued as not a "user activity" type; declaring it is the safe side (**confirm**). |
+| Personal info → **Other info** (1.1.0) | Yes, only when the employer turns face check on: the face template the employer's portal makes from the registration photos | No | No | Optional for the employee's employer (off by default); required for the employee once it is on | App functionality; Fraud prevention, security and compliance | Our reading: Play has no separate biometric type; the photos are already declared under Photos, and declaring the server-made template here is the conservative choice (**confirm in the form**). |
 | Personal info → Name | **No** (the app does not send a name; it only displays the name the employer entered, received from the server) | – | – | – | – | Name is collected by the employer's portal, not by the app. |
 | Personal info → Email, phone, address, other | No | – | – | – | – | |
 | Financial, health, messages, audio, files, calendar, contacts, web history, installed apps | No | – | – | – | – | The app never reads these. |
@@ -71,7 +76,7 @@ data with other companies' data for advertising).
 | Usage Data → **Product Interaction** | Yes, by Google ML Kit (usage analytics) | No | No | Analytics | Conservative reading (**confirm**). |
 | Other Data → **Other Data Types** | Yes: local IP address, card UID, tap time, mock-location flag, phone model, OS and app version | Yes | No | App Functionality | |
 | Contact Info → Name | No | – | – | – | Displayed only, not sent by the app. |
-| Sensitive Info (biometric) | **No** | – | – | – | Face *detection* only, on the phone; no face template or biometric identifier is created or sent (`mlkit_face_finder.dart`, `face_quality.dart`). Only `photo.faces` (always 1) goes with the photo. |
+| Sensitive Info (biometric) | **1.0.x: No.** **1.1.0: Yes**, only when the employer turns face check on | Yes | No | App Functionality | 1.0.x: face *detection* only, on the phone. 1.1.0: the employer's portal makes a face template from the two registration photos and compares each check-in photo with it (spec `docs/superpowers/specs/2026-11-29-face-check-design.md`); consent is asked in the app first. |
 
 ## Open points before submitting
 
